@@ -1,0 +1,74 @@
+import pytest
+from backend.app.services.regression_test_synthesizer import RegressionTestSynthesizer
+from backend.app.services.threat_intel_secret_scanner import ThreatIntelSecretScanner
+from backend.app.services.executive_compliance_reporter import ExecutiveComplianceReporter
+
+
+def test_regression_test_synthesizer():
+    synthesizer = RegressionTestSynthesizer()
+    
+    # 1. Synthesize tests for SQL Injection (CWE-89)
+    res_sql = synthesizer.synthesize_test_suite(
+        cwe_id="CWE-89",
+        target_endpoint="/api/v1/users",
+        repaired_code="const [rows] = await db.execute('SELECT * FROM users WHERE id = ?', [req.query.id]);"
+    )
+    assert res_sql["status"] == "SYNTHESIS_SUCCESS"
+    assert res_sql["test_cases_count"] == 2
+    assert "expect(response.body.users.length).toBeLessThanOrEqual(1)" in res_sql["generated_test_code"]
+    assert res_sql["functional_preservation_guarantee"] is True
+
+    # 2. Synthesize tests for Command Injection (CWE-78)
+    res_cmd = synthesizer.synthesize_test_suite(
+        cwe_id="CWE-78",
+        target_endpoint="/api/v1/tools/ping",
+        repaired_code="child_process.execFile('/usr/bin/ping', ['-c', '4', req.query.host]);"
+    )
+    assert res_cmd["status"] == "SYNTHESIS_SUCCESS"
+    assert "should block command chaining delimiters" in res_cmd["generated_test_code"]
+
+
+def test_threat_intel_secret_scanner():
+    scanner = ThreatIntelSecretScanner()
+    
+    # Leaked tokens in dummy code
+    vulnerable_config = """
+    const API_KEY = "sk-live1234567890abcdef1234567890abcdef";
+    const AWS_KEY = "AKIAIOSFODNN7EXAMPLE";
+    const safe_var = "hello_world";
+    """
+    
+    res = scanner.scan_content(vulnerable_config)
+    assert res["status"] == "BLOCKED"
+    assert res["has_secrets"] is True
+    # Matches OPENAI_API_KEY, GENERIC_SECRET_ASSIGNMENT, and AWS_ACCESS_KEY_ID
+    assert res["secret_count"] >= 2
+    
+    # Clean code
+    clean_config = "const PORT = process.env.PORT || 8000;"
+    clean_res = scanner.scan_content(clean_config)
+    assert clean_res["status"] == "CLEAN"
+    assert clean_res["has_secrets"] is False
+
+
+def test_executive_compliance_reporter():
+    reporter = ExecutiveComplianceReporter()
+    
+    safety_bounds = {
+        "B1_frechet_bonferroni_floor": 0.770,
+        "B4_chain_rule_guarantee": 0.8573
+    }
+    remediation_results = [{"cwe": "CWE-89"}, {"cwe": "CWE-78"}]
+    
+    cert = reporter.generate_audit_receipt(
+        domain="elixlumi.com",
+        audit_id="audit_run_99",
+        safety_bounds=safety_bounds,
+        remediation_results=remediation_results,
+        client_name="Elixlumi Ltd"
+    )
+    
+    assert cert["compliance_certificate_id"].startswith("GS-CERT-")
+    assert cert["standards_compliance"]["eu_nis2_directive"]["article_21_cyber_risk_management"] == "VERIFIED_COMPLIANT"
+    assert cert["standards_compliance"]["iso_iec_42001_ai_governance"]["clause_8_system_verification"] == "FORMAL_Z3_PROOF_ATTACHED"
+    assert cert["mathematical_safety_certification"]["formal_smt_solver_verdict"] == "UNSAT_SAFE"
