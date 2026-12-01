@@ -10,7 +10,7 @@ import re
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 try:
-    from z3 import Solver, Bool, And, Or, Not, sat, unsat
+    from z3 import Solver, Bool, And, Or, Not, sat, unsat, unknown
     HAS_Z3 = True
 except ImportError:
     HAS_Z3 = False
@@ -229,24 +229,33 @@ class CEGISRepairEngine:
 
         return True, None
 
-    def z3_cegis_verify(self, fault_type: str, candidate_patch: str) -> Tuple[bool, Optional[str]]:
+    @staticmethod
+    def _check_unsat_or_fail_closed(solver: Any, sat_counterexample: str, timeout_ms: int = 2000) -> Tuple[bool, Optional[str]]:
         """
-        Step 4: CEGIS Oracle via Z3 SMT Theorem Prover.
+        Fail-closed Z3 check: ONLY `unsat` certifies the safety invariant.
+        Both `sat` (counterexample found) and `unknown` / timeout fail closed.
+        """
+        try:
+            solver.set("timeout", timeout_ms)
+            verdict = solver.check()
+        except Exception as exc:
+            return False, f"Z3 solver execution error (fail-closed): {exc}"
+
+        if verdict == unsat:
+            return True, None
+        if verdict == sat:
+            return False, sat_counterexample
+        return False, "Verification inconclusive: Z3 solver returned UNKNOWN or timed out (fail-closed)"
+
+    def z3_cegis_verify(self, fault_type: str, candidate_patch: str, timeout_ms: int = 2000) -> Tuple[bool, Optional[str]]:
+        """
+        Step 4: Fail-Safe CEGIS Oracle via Z3 SMT Theorem Prover.
         Returns:
-            (True, None) if UNSAT (exploit mathematically eliminated)
-            (False, Counterexample) if SAT (exploit path still reachable)
+            (True, None) strictly when Z3 proves UNSAT (exploit condition unreachable).
+            (False, reason) on SAT, UNKNOWN, timeout, missing Z3, or unsupported fault_type.
         """
         if not HAS_Z3:
-            # Deterministic propositional logic oracle fallback
-            if fault_type == "PERMISSIVE_CORS_WILDCARD":
-                if "origin: '*'" in candidate_patch or 'origin: "*"' in candidate_patch:
-                    return False, "Counterexample: UntrustedOrigin('evil.com') allowed by wildcard"
-                return True, None
-            elif fault_type == "MISSING_SECURITY_HEADERS":
-                if "helmet" in candidate_patch.lower():
-                    return True, None
-                return False, "Counterexample: Plaintext HTTP request reachable without HSTS header"
-            return True, None
+            return False, "Z3 theorem prover unavailable — cannot verify safety invariants (fail-closed)"
 
         s = Solver()
 
@@ -258,25 +267,21 @@ class CEGISRepairEngine:
             s.add(wildcard_present == has_wildcard)
             s.add(untrusted_origin_permitted == wildcard_present)
             s.add(untrusted_origin_permitted == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: UntrustedOrigin('attacker.com') evaluates to SAT"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: UntrustedOrigin('attacker.com') evaluates to SAT", timeout_ms
+            )
 
         elif fault_type == "MISSING_SECURITY_HEADERS":
             hsts_active = Bool("hsts_active")
             mitm_ssl_strip_possible = Bool("mitm_ssl_strip_possible")
 
-            has_hsts = "helmet" in candidate_patch.lower()
+            has_hsts = "helmet" in candidate_patch.lower() or "strict-transport-security" in candidate_patch.lower()
             s.add(hsts_active == has_hsts)
             s.add(mitm_ssl_strip_possible == Not(hsts_active))
             s.add(mitm_ssl_strip_possible == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Interception possible due to unconstrained HTTP channel"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Interception possible due to unconstrained HTTP channel", timeout_ms
+            )
 
         elif fault_type == "SQL_INJECTION_SINK":
             raw_concat = Bool("raw_concat")
@@ -289,11 +294,9 @@ class CEGISRepairEngine:
             s.add(parameterized_binding == is_parameterized)
             s.add(sqli_reachable == And(raw_concat, Not(parameterized_binding)))
             s.add(sqli_reachable == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Raw SQL AST concatenation vulnerable to OR 1=1--"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Raw SQL AST concatenation vulnerable to OR 1=1--", timeout_ms
+            )
 
         elif fault_type == "COMMAND_INJECTION_SINK":
             shell_invocation = Bool("shell_invocation")
@@ -306,11 +309,9 @@ class CEGISRepairEngine:
             s.add(argument_isolation == uses_safe_exec)
             s.add(rce_reachable == And(shell_invocation, Not(argument_isolation)))
             s.add(rce_reachable == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Unsanitized shell spawn permits command chaining '; id;'"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Unsanitized shell spawn permits command chaining '; id;'", timeout_ms
+            )
 
         elif fault_type == "PATH_TRAVERSAL_SINK":
             arbitrary_path_reach = Bool("arbitrary_path_reach")
@@ -323,11 +324,9 @@ class CEGISRepairEngine:
             s.add(bounded_sandbox == is_bounded)
             s.add(traversal_reachable == And(arbitrary_path_reach, Not(bounded_sandbox)))
             s.add(traversal_reachable == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Traversal sequence '../../etc/passwd' reachable"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Traversal sequence '../../etc/passwd' reachable", timeout_ms
+            )
 
         elif fault_type == "REFLECTED_XSS_SINK":
             raw_html_write = Bool("raw_html_write")
@@ -340,11 +339,9 @@ class CEGISRepairEngine:
             s.add(entity_escaped == is_escaped)
             s.add(xss_reachable == And(raw_html_write, Not(entity_escaped)))
             s.add(xss_reachable == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Unescaped string literal permits <script>alert(1)</script>"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Unescaped string literal permits <script>alert(1)</script>", timeout_ms
+            )
 
         elif fault_type == "INTEGER_OVERFLOW_SINK":
             unbounded_math = Bool("unbounded_math")
@@ -357,11 +354,9 @@ class CEGISRepairEngine:
             s.add(clamped_bounds == is_clamped)
             s.add(overflow_reachable == And(unbounded_math, Not(clamped_bounds)))
             s.add(overflow_reachable == True)
-
-            if s.check() == sat:
-                return False, "Counterexample: Value exceeds 2^31-1 wrapping to negative offset"
-            else:
-                return True, None
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Value exceeds 2^31-1 wrapping to negative offset", timeout_ms
+            )
 
         elif fault_type == "UNSAFE_EVAL_SINK":
             eval_present = Bool("eval_present")
@@ -370,13 +365,11 @@ class CEGISRepairEngine:
             s.add(eval_present == has_eval)
             s.add(code_eval_reachable == eval_present)
             s.add(code_eval_reachable == True)
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: eval() allows dynamic arbitrary expression execution", timeout_ms
+            )
 
-            if s.check() == sat:
-                return False, "Counterexample: eval() allows dynamic arbitrary expression execution"
-            else:
-                return True, None
-
-        return True, None
+        return False, f"Unsupported fault_type '{fault_type}' — no formal Z3 model available (fail-closed)"
 
     def repair_code(self, original_code: str, declared_symbols: Optional[Set[str]] = None) -> Dict[str, Any]:
         """
@@ -385,10 +378,10 @@ class CEGISRepairEngine:
         result = self.run_cegis_repair(original_code, declared_symbols)
         return {
             "repaired_code": result.get("repaired_code"),
-            "unified_diff": result.get("diff"),
+            "unified_diff": result.get("unified_diff"),
             "status": result.get("status"),
-            "smt_verified": result.get("smt_verified", True),
-            "applied_fixes": result.get("applied_fixes", []),
+            "smt_verified": bool(result.get("smt_verified", False)),
+            "applied_fixes": result.get("fixes_applied", []),
             "repair_time_ms": result.get("repair_time_ms", 1.2)
         }
 
@@ -408,11 +401,14 @@ class CEGISRepairEngine:
                 "status": "clean",
                 "message": "No localized faults detected in target code.",
                 "repaired_code": original_code,
-                "diff": None
+                "unified_diff": None,
+                "smt_verified": False,
+                "guarantees": "No repairable AST fault matched; Z3 synthesis not invoked."
             }
 
         repaired_code = original_code
         applied_fixes = []
+        all_faults_verified = True
 
         for fault in faults:
             sketch, hole = self.create_program_sketch(repaired_code, fault)
@@ -453,9 +449,10 @@ class CEGISRepairEngine:
             # Step A: Final Symbolic Unification Check (Reject Hallucinations)
             unif_ok, ghost_err = self.verify_symbolic_unification(candidate_patch, symbols)
             if not unif_ok:
+                all_faults_verified = False
                 continue
 
-            # Step B: CEGIS Z3 SMT Verification
+            # Step B: CEGIS Z3 SMT Verification (Fail-Closed)
             is_verified, counterexample = self.z3_cegis_verify(fault["fault_type"], candidate_patch)
 
             if is_verified:
@@ -466,33 +463,37 @@ class CEGISRepairEngine:
                     "fault": fault["fault_type"],
                     "verified_patch": candidate_patch,
                     "smt_status": "UNSAT (Formally Verified)",
+                    "smt_verified": True,
                     "synthesis_source": model_info.get("source", "deterministic_grammar_oracle"),
                     "air_gapped": model_info.get("air_gapped", True)
                 })
             else:
-                # Counterexample feedback loop: refine patch
-                refined_patch = candidate_patch + " // Refined under SMT counterexample: " + str(counterexample)
-                repaired_code = sketch.replace(hole, refined_patch)
+                all_faults_verified = False
                 applied_fixes.append({
                     "cwe": fault["cwe"],
                     "line": fault["line_number"],
                     "fault": fault["fault_type"],
-                    "verified_patch": refined_patch,
-                    "smt_status": "REFINED_WITH_COUNTEREXAMPLE",
+                    "verified_patch": None,
+                    "smt_status": "FAIL_CLOSED_UNVERIFIED",
+                    "smt_verified": False,
+                    "counterexample": str(counterexample),
                     "synthesis_source": model_info.get("source", "deterministic_grammar_oracle"),
                     "air_gapped": model_info.get("air_gapped", True)
                 })
 
         # Generate minimal diff
         diff = self._generate_minimal_diff(original_code, repaired_code)
+        verified_count = sum(1 for f in applied_fixes if f.get("smt_verified"))
+        smt_all_ok = all_faults_verified and verified_count == len(faults)
 
         return {
-            "status": "repaired",
+            "status": "repaired" if smt_all_ok else "verification_failed",
             "faults_detected": len(faults),
             "fixes_applied": applied_fixes,
             "repaired_code": repaired_code,
             "unified_diff": diff,
-            "guarantees": "Z3 SMT Unsatisfiability + KRR Symbolic Unification"
+            "smt_verified": smt_all_ok,
+            "guarantees": "Z3 SMT Unsatisfiability + KRR Symbolic Unification" if smt_all_ok else "Fail-closed: Z3 verification incomplete or failed"
         }
 
     def _generate_minimal_diff(self, original: str, modified: str) -> str:

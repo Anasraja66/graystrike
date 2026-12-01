@@ -145,14 +145,14 @@ class FunctionalAssuranceLayer:
         if upstream_gamma_o.get("status") != "APPROVED":
             return False, {"reason": "Upstream Operational Layer contract Gamma_O failed", "layer": "Sigma_F"}
 
-        # Check SMT verification status
-        smt_verified = remediation_result.get("smt_verified", False)
+        # Check SMT verification status (Fail-Closed: clean requires no repair, any repair requires smt_verified=True)
+        smt_verified = bool(remediation_result.get("smt_verified", False))
         status = remediation_result.get("status", "")
         counterexamples = remediation_result.get("counterexamples", [])
 
-        if not smt_verified and status not in ["repaired", "SUCCESS", "clean"]:
+        if status != "clean" and not smt_verified:
             return False, {
-                "reason": "SMT verification failed or counterexamples remain unaddressed",
+                "reason": "Fail-closed: SMT verification failed, timed out, or returned inconclusive verdict",
                 "layer": "Sigma_F",
                 "counterexamples": counterexamples,
                 "signal_s_F": "override"

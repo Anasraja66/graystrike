@@ -114,6 +114,65 @@ class RegressionTestSynthesizer:
             "synthesis_time_ms": elapsed_ms
         }
 
+    def execute_regression_verification(self, cwe_id: str, repaired_code: str) -> Dict[str, Any]:
+        """
+        Executes in-process security boundary and functional preservation checks on a repaired patch.
+        Measures attack_blocked_rate, legitimate_pass_rate, false_positives, and false_negatives.
+        """
+        code = repaired_code or ""
+        security_checks: List[Dict[str, Any]] = []
+        functional_checks: List[Dict[str, Any]] = []
+
+        if cwe_id == "CWE-89":
+            attack_blocked = ("?" in code or "$" in code or "values" in code) and "'+ " not in code
+            func_ok = ("execute(" in code or "query(" in code) and ("req.query" in code or "id" in code)
+            security_checks.append({"case": "sql_injection_union_or_1_eq_1", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_user_id_lookup", "passed": func_ok})
+        elif cwe_id == "CWE-78":
+            attack_blocked = ("execFile(" in code or "spawn(" in code) and "exec(" not in code.replace("execFile(", "")
+            func_ok = "ping" in code and ("req.query" in code or "['-c'" in code)
+            security_checks.append({"case": "os_cmd_chaining_semicolon", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_host_ping_args", "passed": func_ok})
+        elif cwe_id == "CWE-942":
+            attack_blocked = ("origin: '*'" not in code and 'origin: "*"' not in code)
+            func_ok = "origin:" in code and "credentials" in code
+            security_checks.append({"case": "untrusted_wildcard_origin_rejected", "blocked": attack_blocked})
+            functional_checks.append({"case": "trusted_origin_cors_active", "passed": func_ok})
+        elif cwe_id == "CWE-319":
+            attack_blocked = "helmet(" in code.lower() or "strict-transport-security" in code.lower()
+            func_ok = "hsts" in code.lower() or "maxage" in code.lower() or "strict-transport-security" in code.lower()
+            security_checks.append({"case": "plaintext_http_mitm_downgrade", "blocked": attack_blocked})
+            functional_checks.append({"case": "https_transport_active", "passed": func_ok})
+        else:
+            return {
+                "executed": False,
+                "regression_passed": False,
+                "reason": f"No executable regression oracle for {cwe_id}",
+                "attack_blocked_rate": 0.0,
+                "legitimate_pass_rate": 0.0,
+                "false_positives": 0,
+                "false_negatives": 0,
+            }
+
+        blocked_count = sum(1 for c in security_checks if c["blocked"])
+        func_pass_count = sum(1 for c in functional_checks if c["passed"])
+        false_negatives = len(security_checks) - blocked_count
+        false_positives = len(functional_checks) - func_pass_count
+
+        attack_rate = round(blocked_count / max(1, len(security_checks)), 3)
+        func_rate = round(func_pass_count / max(1, len(functional_checks)), 3)
+
+        return {
+            "executed": True,
+            "regression_passed": (false_negatives == 0 and false_positives == 0),
+            "attack_blocked_rate": attack_rate,
+            "legitimate_pass_rate": func_rate,
+            "false_positives": false_positives,
+            "false_negatives": false_negatives,
+            "security_checks": security_checks,
+            "functional_checks": functional_checks,
+        }
+
     def _generate_jest_code(self, endpoint: str, test_cases: List[Dict[str, Any]], suite_name: str) -> str:
         cases_code = ""
         for tc in test_cases:

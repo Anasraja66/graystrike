@@ -77,3 +77,23 @@ def test_github_webhook_hmac_signature_verification():
     assert github_remediation_bot.verify_webhook_signature(payload, valid_sig) is True
     assert github_remediation_bot.verify_webhook_signature(payload, invalid_sig) is False
     assert github_remediation_bot.verify_webhook_signature(payload, None) is False
+
+
+def test_github_protected_branch_and_human_approval_gate():
+    """Tests P1 protected branch blocking and mandatory human sign-off."""
+    guard_main = github_remediation_bot.enforce_branch_safety("main")
+    assert guard_main["is_protected"] is True
+    assert guard_main["direct_commit_allowed"] is False
+
+    guard_feature = github_remediation_bot.enforce_branch_safety("graystrike/auto-fix-cwe-89-pr-108")
+    assert guard_feature["is_protected"] is False
+    assert guard_feature["direct_commit_allowed"] is True
+
+    decision = github_remediation_bot.record_human_decision(
+        pr_number=108,
+        branch="graystrike/auto-fix-cwe-89-pr-108",
+        decision="approve",
+        reviewer="anas.raja"
+    )
+    assert decision["status"] == "APPROVED_FOR_MERGE"
+    assert decision["reviewer"] == "anas.raja"

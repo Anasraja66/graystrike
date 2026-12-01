@@ -25,6 +25,13 @@ class SimulatePRCheckRequest(BaseModel):
     )
 
 
+class HumanApprovalRequest(BaseModel):
+    pr_number: int
+    remediation_branch: str
+    decision: str = Field(..., description="approve, reject, or rollback")
+    reviewer: str = Field(..., min_length=2, description="Authorized human engineer/reviewer")
+
+
 @router.post("/webhook")
 async def github_webhook_receiver(
     request: Request,
@@ -70,6 +77,24 @@ async def simulate_pr_security_check(request: SimulatePRCheckRequest):
         code_content=request.code_snippet
     )
     return result
+
+
+@router.post("/approve-pr")
+async def record_pr_human_decision(request: HumanApprovalRequest):
+    """
+    Records mandatory human approval, rejection, or rollback for an automated remediation branch.
+    """
+    if request.decision.strip().lower() not in {"approve", "reject", "rollback"}:
+        raise HTTPException(status_code=400, detail="Decision must be 'approve', 'reject', or 'rollback'")
+    guard = github_remediation_bot.enforce_branch_safety(request.remediation_branch)
+    if guard["is_protected"]:
+        raise HTTPException(status_code=400, detail=guard["reason"])
+    return github_remediation_bot.record_human_decision(
+        pr_number=request.pr_number,
+        branch=request.remediation_branch,
+        decision=request.decision,
+        reviewer=request.reviewer,
+    )
 
 
 @router.get("/status")

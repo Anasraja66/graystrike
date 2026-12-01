@@ -1,0 +1,291 @@
+"""
+Real Non-Destructive URL & HTTP Security Scanner
+Performs live HTTP reconnaissance, SSRF-checked redirect traversal, passive endpoint discovery,
+security header inspection, cookie flag auditing, and CORS reflection checks.
+"""
+
+from typing import Dict, Any, List, Optional, Tuple
+import re
+import time
+import urllib.parse
+import httpx
+
+from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError, SSRFValidationResult
+
+
+class RealURLScanner:
+    """
+    Executes passive, non-destructive live HTTP security checks against external targets.
+    Every outbound request and redirect hop is enforced by SSRFGuard.
+    """
+
+    MAX_REDIRECTS = 5
+    TIMEOUT_SECONDS = 8.0
+    UNTRUSTED_CORS_ORIGIN = "https://untrusted-audit-probe.example"
+
+    def scan_target(self, target_url: str) -> Dict[str, Any]:
+        """
+        Inspects the target URL safely and returns real observed HTTP evidence + findings.
+        Raises SSRFBlockedError if target or redirect points to internal/metadata addresses.
+        """
+        t_start = time.time()
+        validation: SSRFValidationResult = SSRFGuard.validate_url(target_url, resolve_dns=True)
+        current_url = validation.normalized_url
+        redirect_chain: List[str] = [current_url]
+
+        response: Optional[httpx.Response] = None
+        cors_probe_headers: Dict[str, str] = {}
+
+        headers = {
+            "User-Agent": "GrayStrike-Security-Auditor/1.0 (+non-destructive-passive-audit)",
+            "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+        }
+
+        with httpx.Client(timeout=self.TIMEOUT_SECONDS, follow_redirects=False, verify=True) as client:
+            for _ in range(self.MAX_REDIRECTS + 1):
+                resp = client.get(current_url, headers=headers)
+                if resp.is_redirect and "location" in resp.headers:
+                    next_validation = SSRFGuard.validate_redirect_target(current_url, resp.headers["location"])
+                    current_url = next_validation.normalized_url
+                    redirect_chain.append(current_url)
+                    continue
+                response = resp
+                break
+
+            if response is None:
+                raise ValueError(f"Exceeded maximum redirect limit ({self.MAX_REDIRECTS}) for {target_url}")
+
+            # Non-destructive CORS reflection check
+            try:
+                cors_resp = client.get(
+                    current_url,
+                    headers={**headers, "Origin": self.UNTRUSTED_CORS_ORIGIN},
+                )
+                cors_probe_headers = {k.lower(): v for k, v in cors_resp.headers.items()}
+            except httpx.HTTPError:
+                cors_probe_headers = {k.lower(): v for k, v in response.headers.items()}
+
+        resp_headers = {k.lower(): v for k, v in response.headers.items()}
+        final_parsed = urllib.parse.urlparse(current_url)
+        is_https = final_parsed.scheme == "https"
+
+        discovered_endpoints = self._extract_passive_endpoints(current_url, response.text or "")
+        findings = self._analyze_http_posture(
+            current_url=current_url,
+            is_https=is_https,
+            status_code=response.status_code,
+            resp_headers=resp_headers,
+            raw_set_cookies=response.headers.get_list("set-cookie"),
+            cors_headers=cors_probe_headers,
+        )
+
+        return {
+            "scan_mode": "LIVE_HTTP_EASM_INSPECTION",
+            "validated_target": validation.normalized_url,
+            "final_url": current_url,
+            "resolved_ips": validation.resolved_ips,
+            "redirect_chain": redirect_chain,
+            "http_status": response.status_code,
+            "is_https": is_https,
+            "response_headers": dict(response.headers),
+            "discovered_endpoints": discovered_endpoints,
+            "findings": findings,
+            "scan_duration_seconds": round(time.time() - t_start, 3),
+        }
+
+    def _extract_passive_endpoints(self, base_url: str, html_body: str) -> List[str]:
+        """Passively extracts unique same-origin links and form actions from HTML."""
+        if not html_body:
+            return []
+
+        base_host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+        found: List[str] = []
+        seen: set = set()
+
+        patterns = [
+            re.compile(r'''(?:href|action)=["']([^"'#]+)["']''', re.IGNORECASE),
+            re.compile(r'''["'](/api/[a-zA-Z0-9_/\-]+)["']'''),
+        ]
+
+        for pattern in patterns:
+            for match in pattern.finditer(html_body):
+                raw_ref = match.group(1).strip()
+                if raw_ref.startswith(("mailto:", "tel:", "javascript:", "data:")):
+                    continue
+                resolved = urllib.parse.urljoin(base_url, raw_ref)
+                parsed = urllib.parse.urlparse(resolved)
+                if (parsed.hostname or "").lower() != base_host:
+                    continue
+                clean_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+                if clean_url not in seen:
+                    seen.add(clean_url)
+                    found.append(clean_url)
+                if len(found) >= 20:
+                    return found
+
+        return found
+
+    def _analyze_http_posture(
+        self,
+        current_url: str,
+        is_https: bool,
+        status_code: int,
+        resp_headers: Dict[str, str],
+        raw_set_cookies: List[str],
+        cors_headers: Dict[str, str],
+    ) -> List[Dict[str, Any]]:
+        """Derives strictly evidence-backed findings from observed HTTP responses."""
+        findings: List[Dict[str, Any]] = []
+
+        # 1. Missing HSTS / Plaintext Transport (CWE-319) — Z3 modeled via MISSING_SECURITY_HEADERS
+        hsts = resp_headers.get("strict-transport-security")
+        if not is_https or not hsts:
+            findings.append({
+                "cwe": "CWE-319",
+                "title": "Missing HTTP Strict-Transport-Security (HSTS) Header" if is_https else "Insecure Plaintext HTTP Transport",
+                "severity": "HIGH" if not is_https else "MEDIUM",
+                "cvss": 7.4 if not is_https else 5.3,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    "Inspect response header 'Strict-Transport-Security'",
+                    "Header is absent or transport uses unencrypted HTTP",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": f"Strict-Transport-Security: {hsts or '<MISSING>'}",
+                },
+                "vulnerable_code_snippet": "const app = express();",
+            })
+
+        # 2. Permissive CORS / Arbitrary Origin Reflection (CWE-942) — Z3 modeled via PERMISSIVE_CORS_WILDCARD
+        acao = cors_headers.get("access-control-allow-origin", "")
+        acac = cors_headers.get("access-control-allow-credentials", "").lower()
+        cors_reflected = acao == self.UNTRUSTED_CORS_ORIGIN
+        cors_wildcard_creds = acao == "*" and acac == "true"
+        cors_wildcard = acao == "*"
+
+        if cors_reflected or cors_wildcard_creds or cors_wildcard:
+            findings.append({
+                "cwe": "CWE-942",
+                "title": "Overly Permissive CORS Policy (Untrusted Origin Reflection / Wildcard)",
+                "severity": "HIGH" if (cors_reflected and acac == "true") else "MEDIUM",
+                "cvss": 8.1 if (cors_reflected and acac == "true") else 5.4,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url} with header 'Origin: {self.UNTRUSTED_CORS_ORIGIN}'",
+                    f"Observed 'Access-Control-Allow-Origin: {acao}' and 'Access-Control-Allow-Credentials: {acac or 'false'}'",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} (Origin: {self.UNTRUSTED_CORS_ORIGIN})",
+                    "response_status": status_code,
+                    "observed_header": f"Access-Control-Allow-Origin: {acao}; Access-Control-Allow-Credentials: {acac or '<unset>'}",
+                },
+                "vulnerable_code_snippet": "app.use(cors({ origin: '*', credentials: true }));",
+            })
+
+        # 3. Missing Clickjacking Protection (CWE-1021)
+        xfo = resp_headers.get("x-frame-options")
+        csp = resp_headers.get("content-security-policy", "")
+        has_frame_ancestors = "frame-ancestors" in csp.lower()
+        if not xfo and not has_frame_ancestors:
+            findings.append({
+                "cwe": "CWE-1021",
+                "title": "Missing Clickjacking Protection (X-Frame-Options / CSP frame-ancestors)",
+                "severity": "MEDIUM",
+                "cvss": 4.7,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    "Verify neither 'X-Frame-Options' nor 'Content-Security-Policy: frame-ancestors' is present",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": "X-Frame-Options: <MISSING>, CSP frame-ancestors: <MISSING>",
+                },
+                "recommended_fix": "res.setHeader('X-Frame-Options', 'DENY'); // or CSP frame-ancestors 'none';",
+            })
+
+        # 4. Missing X-Content-Type-Options MIME Sniffing Protection (CWE-16)
+        xcto = resp_headers.get("x-content-type-options", "").lower()
+        if xcto != "nosniff":
+            findings.append({
+                "cwe": "CWE-16",
+                "title": "Missing X-Content-Type-Options: nosniff Header",
+                "severity": "LOW",
+                "cvss": 3.5,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    f"Observed X-Content-Type-Options: {xcto or '<MISSING>'}",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": f"X-Content-Type-Options: {xcto or '<MISSING>'}",
+                },
+                "recommended_fix": "res.setHeader('X-Content-Type-Options', 'nosniff');",
+            })
+
+        # 5. Insecure Cookie Flags (CWE-614 / CWE-1004)
+        for cookie_raw in raw_set_cookies:
+            cookie_name = cookie_raw.split("=", 1)[0].strip()
+            lower_cookie = cookie_raw.lower()
+            missing_flags = []
+            if is_https and "secure" not in lower_cookie:
+                missing_flags.append("Secure")
+            if "httponly" not in lower_cookie:
+                missing_flags.append("HttpOnly")
+            if "samesite" not in lower_cookie:
+                missing_flags.append("SameSite")
+
+            if missing_flags:
+                findings.append({
+                    "cwe": "CWE-614",
+                    "title": f"Cookie '{cookie_name}' Missing Security Attributes ({', '.join(missing_flags)})",
+                    "severity": "MEDIUM",
+                    "cvss": 5.0,
+                    "location": current_url,
+                    "confidence": "HIGH",
+                    "reproduction_steps": [
+                        f"Send GET request to {current_url}",
+                        f"Inspect Set-Cookie header for '{cookie_name}'",
+                    ],
+                    "evidence": {
+                        "request": f"GET {current_url} HTTP/1.1",
+                        "response_status": status_code,
+                        "observed_header": f"Set-Cookie: {cookie_name}=<REDACTED>; missing={missing_flags}",
+                    },
+                    "recommended_fix": f"res.cookie('{cookie_name}', value, {{ httpOnly: true, secure: true, sameSite: 'lax' }});",
+                })
+
+        # 6. Technology Stack / Version Banner Disclosure (CWE-200)
+        server_hdr = resp_headers.get("server")
+        x_powered = resp_headers.get("x-powered-by")
+        if x_powered or (server_hdr and any(ch.isdigit() for ch in server_hdr)):
+            findings.append({
+                "cwe": "CWE-200",
+                "title": "Server / Framework Technology Disclosure Header",
+                "severity": "LOW",
+                "cvss": 3.1,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    "Inspect 'Server' and 'X-Powered-By' response headers",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": f"Server: {server_hdr or '<unset>'}; X-Powered-By: {x_powered or '<unset>'}",
+                },
+                "recommended_fix": "app.disable('x-powered-by');",
+            })
+
+        return findings

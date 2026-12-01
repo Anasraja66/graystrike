@@ -72,3 +72,22 @@ def test_executive_compliance_reporter():
     assert cert["standards_compliance"]["eu_nis2_directive"]["article_21_cyber_risk_management"] == "VERIFIED_COMPLIANT"
     assert cert["standards_compliance"]["iso_iec_42001_ai_governance"]["clause_8_system_verification"] == "FORMAL_Z3_PROOF_ATTACHED"
     assert cert["mathematical_safety_certification"]["formal_smt_solver_verdict"] == "UNSAT_SAFE"
+
+
+def test_executable_regression_verification_metrics():
+    synthesizer = RegressionTestSynthesizer()
+
+    safe_sql = "const [rows] = await db.execute('SELECT * FROM users WHERE id = ?', [req.query.id]);"
+    pass_res = synthesizer.execute_regression_verification("CWE-89", safe_sql)
+    assert pass_res["executed"] is True
+    assert pass_res["regression_passed"] is True
+    assert pass_res["attack_blocked_rate"] == 1.0
+    assert pass_res["legitimate_pass_rate"] == 1.0
+    assert pass_res["false_negatives"] == 0
+    assert pass_res["false_positives"] == 0
+
+    unsafe_sql = "const q = 'SELECT * FROM users WHERE id = '+ req.query.id; db.query(q);"
+    fail_res = synthesizer.execute_regression_verification("CWE-89", unsafe_sql)
+    assert fail_res["executed"] is True
+    assert fail_res["regression_passed"] is False
+    assert fail_res["false_negatives"] == 1

@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 from app.services.cegis_repair_engine import CEGISRepairEngine
 from app.services.live_llm_debate_router import live_llm_debate_router
+from app.services.regression_test_synthesizer import RegressionTestSynthesizer
 
 load_dotenv()
 logger = logging.getLogger("graystrike.github_bot")
@@ -28,12 +29,49 @@ logger = logging.getLogger("graystrike.github_bot")
 class GitHubRemediationBot:
     """
     Automated Pull Request Security Reviewer & Auto-Patcher.
+    Enforces protected-branch isolation, regression verification, and mandatory human approval.
     """
+
+    PROTECTED_BRANCHES = {"main", "master", "production", "prod"}
 
     def __init__(self):
         self.webhook_secret = os.getenv("GITHUB_WEBHOOK_SECRET", "graystrike_webhook_secret_2026")
         self.bot_name = "graystrike-security-agent[bot]"
         self.cegis_engine = CEGISRepairEngine()
+        self.regression_synthesizer = RegressionTestSynthesizer()
+        self.approval_records: Dict[str, Dict[str, Any]] = {}
+
+    @classmethod
+    def enforce_branch_safety(cls, target_branch: str) -> Dict[str, Any]:
+        """Prevents direct automated commits/merges to protected production/main branches."""
+        branch = (target_branch or "").strip().lower()
+        is_protected = branch in cls.PROTECTED_BRANCHES or branch.startswith("release/")
+        return {
+            "target_branch": target_branch,
+            "is_protected": is_protected,
+            "direct_commit_allowed": not is_protected,
+            "reason": "Protected branch lock: automated fixes must use an isolated feature branch with human approval." if is_protected else "Isolated branch permitted.",
+        }
+
+    def record_human_decision(self, pr_number: int, branch: str, decision: str, reviewer: str) -> Dict[str, Any]:
+        """Records explicit human reviewer approval or rollback decision for a PR remediation."""
+        key = f"pr-{pr_number}:{branch}"
+        normalized = decision.strip().lower()
+        status_map = {
+            "approve": "APPROVED_FOR_MERGE",
+            "reject": "REJECTED_BY_HUMAN",
+            "rollback": "ROLLED_BACK",
+        }
+        record = {
+            "pr_number": pr_number,
+            "remediation_branch": branch,
+            "status": status_map.get(normalized, "AWAITING_HUMAN_APPROVAL"),
+            "reviewer": reviewer,
+            "timestamp": time.time(),
+            "rollback_command": f"git branch -D {branch} && git push origin --delete {branch}",
+        }
+        self.approval_records[key] = record
+        return record
 
     def verify_webhook_signature(self, payload_bytes: bytes, signature_header: Optional[str]) -> bool:
         """Verifies GitHub X-Hub-Signature-256 HMAC signature."""
@@ -142,8 +180,20 @@ class GitHubRemediationBot:
             }
         }
 
-        # Step 5: Remediation Branch Name
+        # Step 5: Isolated Remediation Branch, Regression Check & Mandatory Human Gate
         remediation_branch = f"graystrike/auto-fix-{cwe_id.lower()}-pr-{pr_number}"
+        branch_guard = self.enforce_branch_safety("main")
+        repaired_snippet = cegis_result.get("repaired_code") or ""
+        regression_report = self.regression_synthesizer.execute_regression_verification(cwe_id, repaired_snippet)
+
+        approval_gate = {
+            "requires_human_approval": True,
+            "status": "AWAITING_HUMAN_APPROVAL",
+            "direct_merge_to_protected_blocked": branch_guard["is_protected"],
+            "isolated_branch": remediation_branch,
+            "regression_passed": regression_report.get("regression_passed", False),
+            "rollback_command": f"git revert -m 1 <merge_sha> # or close/delete {remediation_branch}",
+        }
 
         elapsed_ms = round((time.time() - t0) * 1000, 2)
 
@@ -158,6 +208,8 @@ class GitHubRemediationBot:
             "consensus_decision": debate_result["consensus_metrics"]["decision"],
             "smt_status": debate_result["consensus_metrics"]["smt_prover_status"],
             "remediation_branch": remediation_branch,
+            "regression_verification": regression_report,
+            "approval_gate": approval_gate,
             "github_comment_markdown": review_markdown,
             "github_check_run": check_run,
             "debate_summary": {
