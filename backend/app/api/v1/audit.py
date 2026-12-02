@@ -1,12 +1,15 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Literal
 from backend.app.services.unified_audit_service import UnifiedAuditService, AuditRequest
 from backend.app.services.audit_telemetry_store import (
     audit_rate_limiter,
     audit_telemetry_store,
     RateLimitExceededError,
 )
+from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
+from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
+from backend.app.services.ssrf_guard import SSRFBlockedError
 
 router = APIRouter(prefix="/audit", tags=["Autonomous Audit & Remediation"])
 
@@ -16,6 +19,17 @@ audit_service = UnifiedAuditService()
 class AuditDecisionRequest(BaseModel):
     decision: str = Field(..., description="approve or rollback")
     reviewer: str = Field(..., min_length=2, description="Human reviewer identifier")
+
+
+class CloudShieldRequest(BaseModel):
+    target_url: str = Field(..., description="Website domain or URL to protect with 1-Click Cloud WAF Shield")
+    cwe_ids: Optional[List[str]] = Field(None, description="Specific CWE IDs to enforce (defaults to core OWASP protections)")
+    provider: Literal["cloudflare", "nginx"] = "cloudflare"
+
+
+class DependencyScanRequest(BaseModel):
+    package_json_content: Optional[str] = None
+    requirements_txt_content: Optional[str] = None
 
 
 @router.post("/run-url-audit")
@@ -41,6 +55,45 @@ async def run_url_audit(request: AuditRequest, http_request: Request) -> Dict[st
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audit execution error: {str(e)}")
+
+
+@router.post("/enable-cloud-shield")
+async def enable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
+    """
+    1-Click No-Code Cloud WAF Virtual Patching for non-technical business owners.
+    Generates ready-to-deploy Cloudflare WAF or Nginx edge mitigation rules.
+    """
+    try:
+        return cloud_waf_shield_service.activate_shield(
+            target_url_or_domain=request.target_url,
+            cwe_ids=request.cwe_ids,
+            provider=request.provider,
+        )
+    except SSRFBlockedError as ssrf_err:
+        raise HTTPException(status_code=400, detail=str(ssrf_err))
+
+
+@router.post("/disable-cloud-shield")
+async def disable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
+    """Deactivates and rolls back a tracked Cloud WAF Shield configuration."""
+    try:
+        return cloud_waf_shield_service.deactivate_shield(request.target_url)
+    except SSRFBlockedError as ssrf_err:
+        raise HTTPException(status_code=400, detail=str(ssrf_err))
+
+
+@router.post("/scan-dependencies")
+async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
+    """Scans submitted package.json and/or requirements.txt manifests for vulnerable dependency versions."""
+    if not request.package_json_content and not request.requirements_txt_content:
+        raise HTTPException(status_code=400, detail="Provide package_json_content or requirements_txt_content")
+
+    results: Dict[str, Any] = {}
+    if request.package_json_content:
+        results["npm"] = dependency_vuln_scanner.scan_package_json(request.package_json_content)
+    if request.requirements_txt_content:
+        results["pypi"] = dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content)
+    return results
 
 
 @router.get("/logs")

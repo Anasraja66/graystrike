@@ -7,6 +7,8 @@ from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 from backend.app.services.cegis_repair_engine import CEGISRepairEngine
 from backend.app.services.three_layer_safety_engine import FunctionalAssuranceLayer
 from backend.app.services.audit_telemetry_store import SlidingWindowRateLimiter, RateLimitExceededError, audit_telemetry_store
+from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
+from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 
 
 def test_ssrf_guard_blocks_internal_and_metadata_targets():
@@ -157,3 +159,80 @@ def test_audit_rate_limiter_blocks_bursts():
     limiter.check_and_consume("198.51.100.10")
     with pytest.raises(RateLimitExceededError):
         limiter.check_and_consume("198.51.100.10")
+
+
+def test_cloud_waf_shield_activation_and_ssrf_block():
+    shield = cloud_waf_shield_service.activate_shield(
+        target_url_or_domain="https://myinvestin.co.uk",
+        cwe_ids=["CWE-89", "CWE-942", "CWE-319"],
+        provider="cloudflare"
+    )
+    assert shield["status"] == "SHIELD_ACTIVE"
+    assert shield["domain"] == "myinvestin.co.uk"
+    assert shield["active_waf_rules"] == 3
+    assert any("myinvestin.co.uk" in r["rule_snippet"] for r in shield["rules"])
+
+    with pytest.raises(SSRFBlockedError):
+        cloud_waf_shield_service.activate_shield("http://127.0.0.1")
+
+    deact = cloud_waf_shield_service.deactivate_shield("https://myinvestin.co.uk")
+    assert deact["status"] == "SHIELD_DEACTIVATED"
+    assert deact["was_active"] is True
+
+
+def test_dependency_vuln_scanner_npm_and_pypi():
+    pkg_json = '{"dependencies": {"lodash": "^4.17.15", "express": "^4.19.2"}}'
+    npm_res = dependency_vuln_scanner.scan_package_json(pkg_json)
+    assert npm_res["status"] == "VULNERABILITIES_FOUND"
+    assert npm_res["vulnerable_count"] == 1
+    assert npm_res["findings"][0]["package"] == "lodash"
+    assert npm_res["findings"][0]["cve"] == "CVE-2021-23337"
+
+    req_txt = "django==4.1.0\nrequests==2.32.3\n"
+    py_res = dependency_vuln_scanner.scan_requirements_txt(req_txt)
+    assert py_res["status"] == "VULNERABILITIES_FOUND"
+    assert py_res["vulnerable_count"] == 1
+    assert py_res["findings"][0]["package"] == "django"
+
+
+def test_authenticated_scan_does_not_forward_creds_cross_origin():
+    service = UnifiedAuditService()
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    redirect_resp = MagicMock(spec=httpx.Response)
+    redirect_resp.is_redirect = True
+    redirect_resp.headers = httpx.Headers([("location", "https://external-cdn.example.org/landing")])
+
+    final_resp = MagicMock(spec=httpx.Response)
+    final_resp.is_redirect = False
+    final_resp.status_code = 200
+    final_resp.headers = httpx.Headers([("strict-transport-security", "max-age=31536000"), ("x-frame-options", "DENY"), ("x-content-type-options", "nosniff")])
+    final_resp.text = "<html></html>"
+
+    cors_resp = MagicMock(spec=httpx.Response)
+    cors_resp.status_code = 200
+    cors_resp.headers = httpx.Headers([])
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.side_effect = [redirect_resp, final_resp, cors_resp]
+
+            res = service.run_url_security_audit(
+                AuditRequest(
+                    target_url="https://app.example.com/dashboard",
+                    scan_mode="live",
+                    auth_headers={"Authorization": "Bearer secret_jwt_token", "Host": "evil.com"},
+                    package_json_content='{"dependencies": {"minimist": "1.2.5"}}',
+                )
+            )
+
+    # First call (same-origin) includes Authorization (never disallowed Host); second call (cross-origin) omits Authorization!
+    first_call_headers = mock_client.get.call_args_list[0].kwargs["headers"]
+    second_call_headers = mock_client.get.call_args_list[1].kwargs["headers"]
+    assert first_call_headers.get("Authorization") == "Bearer secret_jwt_token"
+    assert "Host" not in first_call_headers
+    assert "Authorization" not in second_call_headers
+    assert res["http_telemetry"]["authenticated_scan"] is True
+    assert len(res["dependency_findings"]) == 1
+    assert res["dependency_findings"][0]["package"] == "minimist"

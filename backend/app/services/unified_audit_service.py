@@ -30,6 +30,7 @@ from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 from backend.app.services.real_url_scanner import RealURLScanner
 from backend.app.services.regression_test_synthesizer import RegressionTestSynthesizer
 from backend.app.services.audit_telemetry_store import audit_telemetry_store
+from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 
 
 class AuditRequest(BaseModel):
@@ -39,6 +40,9 @@ class AuditRequest(BaseModel):
     user_role: Optional[str] = "secops_admin"
     auto_remediate: Optional[bool] = True
     scan_mode: Literal["live", "demo"] = "live"
+    auth_headers: Optional[Dict[str, str]] = None
+    package_json_content: Optional[str] = None
+    requirements_txt_content: Optional[str] = None
 
 
 class UnifiedAuditService:
@@ -122,7 +126,7 @@ class UnifiedAuditService:
         else:
             scan_mode_label = "LIVE_HTTP_EASM_INSPECTION"
             try:
-                live_scan = self.url_scanner.scan_target(url)
+                live_scan = self.url_scanner.scan_target(url, auth_headers=request.auth_headers)
             except SSRFBlockedError as redirect_ssrf:
                 return {
                     "status": "BLOCKED_SSRF_RISK",
@@ -145,6 +149,7 @@ class UnifiedAuditService:
             discovered_endpoints = live_scan["discovered_endpoints"]
             http_telemetry = {
                 "final_url": live_scan["final_url"],
+                "authenticated_scan": live_scan.get("authenticated_scan", False),
                 "resolved_ips": live_scan["resolved_ips"],
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
@@ -156,6 +161,12 @@ class UnifiedAuditService:
                 "Authenticated workflows, business logic flaws, and source-level injection require SAST repository access or authorized credentials.",
                 "Z3 verification applies only to formally modeled invariants; configuration findings without Z3 models are marked NOT_MODELED_IN_Z3.",
             ]
+
+        dependency_findings: List[Dict[str, Any]] = []
+        if request.package_json_content:
+            dependency_findings.extend(dependency_vuln_scanner.scan_package_json(request.package_json_content).get("findings", []))
+        if request.requirements_txt_content:
+            dependency_findings.extend(dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content).get("findings", []))
 
         # ---------------------------------------------------------
         # Step 4: Multi-Agent P2P Byzantine Consensus & Agent Audit Logs
@@ -293,6 +304,7 @@ class UnifiedAuditService:
             "discovered_endpoints": discovered_endpoints,
             "findings_count": len(remediation_results),
             "findings": remediation_results,
+            "dependency_findings": dependency_findings,
             "three_layer_contracts": {
                 "Sigma_U": gamma_u,
                 "Sigma_O": gamma_o,

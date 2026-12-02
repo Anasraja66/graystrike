@@ -22,28 +22,49 @@ class RealURLScanner:
     MAX_REDIRECTS = 5
     TIMEOUT_SECONDS = 8.0
     UNTRUSTED_CORS_ORIGIN = "https://untrusted-audit-probe.example"
+    ALLOWED_AUTH_HEADER_NAMES = {"authorization", "cookie", "x-api-key"}
 
-    def scan_target(self, target_url: str) -> Dict[str, Any]:
+    @classmethod
+    def _sanitize_auth_headers(cls, auth_headers: Optional[Dict[str, str]]) -> Dict[str, str]:
+        """Accepts only safe credential header names and rejects CRLF header injection."""
+        if not auth_headers:
+            return {}
+        clean: Dict[str, str] = {}
+        for k, v in auth_headers.items():
+            key_norm = str(k).strip()
+            val_str = str(v).strip()
+            if key_norm.lower() not in cls.ALLOWED_AUTH_HEADER_NAMES:
+                continue
+            if "\r" in key_norm or "\n" in key_norm or "\r" in val_str or "\n" in val_str:
+                raise ValueError("Invalid control characters detected in auth header.")
+            clean[key_norm] = val_str
+        return clean
+
+    def scan_target(self, target_url: str, auth_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """
         Inspects the target URL safely and returns real observed HTTP evidence + findings.
-        Raises SSRFBlockedError if target or redirect points to internal/metadata addresses.
+        Supports optional auth headers on same-origin target without forwarding credentials cross-origin.
         """
         t_start = time.time()
         validation: SSRFValidationResult = SSRFGuard.validate_url(target_url, resolve_dns=True)
         current_url = validation.normalized_url
+        initial_host = validation.hostname
         redirect_chain: List[str] = [current_url]
+        safe_auth = self._sanitize_auth_headers(auth_headers)
 
         response: Optional[httpx.Response] = None
         cors_probe_headers: Dict[str, str] = {}
 
-        headers = {
+        base_headers = {
             "User-Agent": "GrayStrike-Security-Auditor/1.0 (+non-destructive-passive-audit)",
             "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
         }
 
         with httpx.Client(timeout=self.TIMEOUT_SECONDS, follow_redirects=False, verify=True) as client:
             for _ in range(self.MAX_REDIRECTS + 1):
-                resp = client.get(current_url, headers=headers)
+                cur_host = (urllib.parse.urlparse(current_url).hostname or "").lower().rstrip(".")
+                req_headers = {**base_headers, **safe_auth} if cur_host == initial_host else base_headers
+                resp = client.get(current_url, headers=req_headers)
                 if resp.is_redirect and "location" in resp.headers:
                     next_validation = SSRFGuard.validate_redirect_target(current_url, resp.headers["location"])
                     current_url = next_validation.normalized_url
@@ -55,11 +76,11 @@ class RealURLScanner:
             if response is None:
                 raise ValueError(f"Exceeded maximum redirect limit ({self.MAX_REDIRECTS}) for {target_url}")
 
-            # Non-destructive CORS reflection check
+            # Non-destructive CORS reflection check (unauthenticated probe so credentials aren't mixed)
             try:
                 cors_resp = client.get(
                     current_url,
-                    headers={**headers, "Origin": self.UNTRUSTED_CORS_ORIGIN},
+                    headers={**base_headers, "Origin": self.UNTRUSTED_CORS_ORIGIN},
                 )
                 cors_probe_headers = {k.lower(): v for k, v in cors_resp.headers.items()}
             except httpx.HTTPError:
@@ -81,6 +102,7 @@ class RealURLScanner:
 
         return {
             "scan_mode": "LIVE_HTTP_EASM_INSPECTION",
+            "authenticated_scan": bool(safe_auth),
             "validated_target": validation.normalized_url,
             "final_url": current_url,
             "resolved_ips": validation.resolved_ips,

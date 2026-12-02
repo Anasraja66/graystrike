@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 
-class SSRFBlockedError(ValueError):
+class SSRFBlockedError(RuntimeError):
     """Raised when a target URL or resolved IP violates SSRF boundary rules."""
 
 
@@ -119,16 +119,20 @@ class SSRFGuard:
 
         resolved_ips: List[str] = []
 
-        # Check literal IP address first
+        # Check literal IP address first (do not swallow SSRFBlockedError)
+        is_literal_ip = False
         try:
             ipaddress.ip_address(hostname)
+            is_literal_ip = True
+        except ValueError:
+            is_literal_ip = False
+
+        if is_literal_ip:
             safe, reason = is_ip_public_and_safe(hostname)
             if not safe:
                 raise SSRFBlockedError(reason or f"Blocked target IP: {hostname}")
             resolved_ips.append(hostname)
             return SSRFValidationResult(candidate, hostname, port, resolved_ips)
-        except ValueError:
-            pass  # Not a literal IP; resolve via DNS below
 
         if not resolve_dns:
             return SSRFValidationResult(candidate, hostname, port, resolved_ips)
