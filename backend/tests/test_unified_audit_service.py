@@ -2,6 +2,9 @@ import pytest
 from unittest.mock import patch, MagicMock
 import httpx
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from backend.app.services.unified_audit_service import UnifiedAuditService, AuditRequest
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 from backend.app.services.cegis_repair_engine import CEGISRepairEngine
@@ -9,6 +12,8 @@ from backend.app.services.three_layer_safety_engine import FunctionalAssuranceLa
 from backend.app.services.audit_telemetry_store import SlidingWindowRateLimiter, RateLimitExceededError, audit_telemetry_store
 from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
+from backend.app.services.domain_verification import domain_verification_service
+from backend.app.api.v1 import audit as audit_api
 
 
 def test_ssrf_guard_blocks_internal_and_metadata_targets():
@@ -62,8 +67,94 @@ def test_z3_verification_fails_closed():
     assert "fail-closed" in details["reason"].lower()
 
 
-def test_live_url_audit_with_real_http_inspection():
+def _verify_domain_via_mock_txt(domain_url: str) -> None:
+    challenge = domain_verification_service.issue_challenge(domain_url)
+    fake_rdata = MagicMock()
+    fake_rdata.strings = [challenge["token"].encode("utf-8")]
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.domain_verification.dns.resolver.resolve", return_value=[fake_rdata]):
+            res = domain_verification_service.confirm_verification(domain_url)
+            assert res["verified"] is True
+
+
+def test_live_scan_blocks_unverified_domain_and_verifies_via_dns_and_http():
+    domain_verification_service.reset()
     service = UnifiedAuditService()
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        blocked = service.run_url_security_audit(
+            AuditRequest(target_url="https://unverified-target.example.com", scan_mode="live")
+        )
+    assert blocked["status"] == "BLOCKED_UNVERIFIED_DOMAIN"
+    assert blocked["demo_fallback_available"] is True
+    assert blocked["challenge"]["token"].startswith("graystrike-verify=")
+    assert blocked["challenge"]["dns_txt_record"]["host"] == "_graystrike-verify.unverified-target.example.com"
+
+    not_found_resp = MagicMock(spec=httpx.Response)
+    not_found_resp.status_code = 404
+    not_found_resp.text = ""
+
+    # Without TXT or well-known file, verification remains pending
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.domain_verification.dns.resolver.resolve", side_effect=Exception("NXDOMAIN")):
+            with patch("backend.app.services.domain_verification.httpx.Client") as mock_http:
+                mock_http.return_value.__enter__.return_value.get.return_value = not_found_resp
+                pending = domain_verification_service.confirm_verification("https://unverified-target.example.com")
+    assert pending["verified"] is False
+    assert pending["status"] == "PENDING_TOKEN_NOT_FOUND"
+
+    # DNS TXT verification succeeds
+    fake_rdata = MagicMock()
+    fake_rdata.strings = [blocked["challenge"]["token"].encode("utf-8")]
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.domain_verification.dns.resolver.resolve", return_value=[fake_rdata]):
+            verified_dns = domain_verification_service.confirm_verification("https://unverified-target.example.com")
+    assert verified_dns["verified"] is True
+    assert verified_dns["method"] == "DNS_TXT"
+    assert domain_verification_service.is_verified("https://unverified-target.example.com") is True
+
+    # HTTP well-known fallback verification succeeds cleanly with SSRFGuard
+    ch_http = domain_verification_service.issue_challenge("https://wellknown.example.com")
+    ok_resp = MagicMock(spec=httpx.Response)
+    ok_resp.status_code = 200
+    ok_resp.text = ch_http["token"]
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.domain_verification.dns.resolver.resolve", side_effect=Exception("No TXT")):
+            with patch("backend.app.services.domain_verification.httpx.Client") as mock_http:
+                mock_http.return_value.__enter__.return_value.get.return_value = ok_resp
+                verified_http = domain_verification_service.confirm_verification("https://wellknown.example.com")
+    assert verified_http["verified"] is True
+    assert verified_http["method"] == "HTTP_WELL_KNOWN"
+
+    # SSRF guard prevents challenge/confirm against internal IPs
+    with pytest.raises(SSRFBlockedError):
+        domain_verification_service.issue_challenge("http://127.0.0.1/admin")
+
+
+def test_api_returns_403_with_challenge_for_unverified_domain():
+    domain_verification_service.reset()
+    test_app = FastAPI()
+    test_app.include_router(audit_api.router, prefix="/api/v1")
+    client = TestClient(test_app)
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        resp = client.post(
+            "/api/v1/audit/run-url-audit",
+            json={"target_url": "https://api-gate.example.com", "scan_mode": "live"},
+        )
+    assert resp.status_code == 403
+    detail = resp.json()["detail"]
+    assert detail["status"] == "BLOCKED_UNVERIFIED_DOMAIN"
+    assert detail["challenge"]["domain"] == "api-gate.example.com"
+
+
+def test_live_url_audit_with_real_http_inspection():
+    domain_verification_service.reset()
+    service = UnifiedAuditService()
+    _verify_domain_via_mock_txt("https://example.com")
 
     # Mock public DNS and HTTP response to inspect real scanner logic deterministically
     fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
@@ -98,11 +189,15 @@ def test_live_url_audit_with_real_http_inspection():
 
     assert res["scan_mode"] == "LIVE_HTTP_EASM_INSPECTION"
     assert res["target_domain"] == "example.com"
+    assert res["domain_verification"]["verified"] is True
+    assert res["evaluation_mode"] == "EVIDENCE_BASED_DETERMINISTIC_QUORUM"
     assert res["http_telemetry"]["http_status"] == 200
     assert "https://example.com/login" in res["discovered_endpoints"]
     assert "https://example.com/api/v1/profile" in res["discovered_endpoints"]
     assert len(res["agent_audit_log"]) == res["findings_count"]
     assert len(res["limitations"]) >= 2
+    assert res["compliance_readiness"]["eu_nis2"] == "SUPPORTS_ARTICLE_21_WORKFLOW"
+    assert "certification_disclaimer" in res["compliance_readiness"]
 
     by_cwe = {f["cwe"]: f for f in res["findings"]}
     # Modeled findings must pass Z3 UNSAT
@@ -113,6 +208,14 @@ def test_live_url_audit_with_real_http_inspection():
     assert by_cwe["CWE-1021"]["smt_verified"] is False
     assert by_cwe["CWE-1021"]["z3_verdict"] == "NOT_MODELED_IN_Z3"
     assert by_cwe["CWE-614"]["smt_verified"] is False
+
+    # Independent evaluators must genuinely abstain/escalate on unmodeled findings instead of rubber-stamping
+    votes_by_cwe = {entry["cwe"]: entry for entry in res["agent_audit_log"]}
+    assert votes_by_cwe["CWE-319"]["votes"]["z3_subset_verifier"] == "APPROVE"
+    assert votes_by_cwe["CWE-319"]["quorum_decision"] == "COMMITTED"
+    assert votes_by_cwe["CWE-1021"]["votes"]["z3_subset_verifier"] == "ABSTAIN_NOT_MODELED_IN_Z3"
+    assert votes_by_cwe["CWE-1021"]["votes"]["patch_regression_evaluator"] == "ABSTAIN_NO_REGRESSION_ORACLE"
+    assert votes_by_cwe["CWE-1021"]["quorum_decision"] == "HUMAN_REVIEW_REQUIRED"
 
 
 def test_demo_simulation_mode_explicitly_labeled():
@@ -222,6 +325,7 @@ def test_authenticated_scan_does_not_forward_creds_cross_origin():
                 AuditRequest(
                     target_url="https://app.example.com/dashboard",
                     scan_mode="live",
+                    require_verified_domain=False,
                     auth_headers={"Authorization": "Bearer secret_jwt_token", "Host": "evil.com"},
                     package_json_content='{"dependencies": {"minimist": "1.2.5"}}',
                 )

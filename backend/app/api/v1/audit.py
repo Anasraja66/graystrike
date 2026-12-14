@@ -9,6 +9,7 @@ from backend.app.services.audit_telemetry_store import (
 )
 from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
+from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
 
@@ -20,6 +21,10 @@ audit_service = UnifiedAuditService()
 class AuditDecisionRequest(BaseModel):
     decision: str = Field(..., description="approve or rollback")
     reviewer: str = Field(..., min_length=2, description="Human reviewer identifier")
+
+
+class DomainVerifyRequest(BaseModel):
+    target_url: str = Field(..., description="Website domain or URL to verify ownership before live scanning")
 
 
 class CloudShieldRequest(BaseModel):
@@ -49,6 +54,8 @@ async def run_url_audit(request: AuditRequest, http_request: Request) -> Dict[st
         result = audit_service.run_url_security_audit(request)
         if result.get("status") == "BLOCKED_SSRF_RISK":
             raise HTTPException(status_code=400, detail=result.get("error", "Blocked by SSRF security policy"))
+        if result.get("status") == "BLOCKED_UNVERIFIED_DOMAIN":
+            raise HTTPException(status_code=403, detail=result)
         return result
     except RateLimitExceededError as rl_err:
         raise HTTPException(status_code=429, detail=str(rl_err))
@@ -56,6 +63,24 @@ async def run_url_audit(request: AuditRequest, http_request: Request) -> Dict[st
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audit execution error: {str(e)}")
+
+
+@router.post("/verify-domain/challenge")
+async def create_domain_challenge(request: DomainVerifyRequest) -> Dict[str, Any]:
+    """Issues a DNS TXT and HTTP well-known verification token before permitting live scanning."""
+    try:
+        return domain_verification_service.issue_challenge(request.target_url)
+    except (SSRFBlockedError, ValueError) as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/verify-domain/confirm")
+async def confirm_domain_verification(request: DomainVerifyRequest) -> Dict[str, Any]:
+    """Checks DNS TXT (_graystrike-verify.<domain>) or /.well-known/graystrike-verification.txt (SSRF-guarded)."""
+    try:
+        return domain_verification_service.confirm_verification(request.target_url)
+    except (SSRFBlockedError, ValueError) as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @router.post("/enable-cloud-shield")

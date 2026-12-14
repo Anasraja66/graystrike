@@ -58,7 +58,10 @@ def test_executive_compliance_reporter():
         "B1_frechet_bonferroni_floor": 0.770,
         "B4_chain_rule_guarantee": 0.8573
     }
-    remediation_results = [{"cwe": "CWE-89"}, {"cwe": "CWE-78"}]
+    remediation_results = [
+        {"cwe": "CWE-89", "smt_verified": True},
+        {"cwe": "CWE-78", "smt_verified": True},
+    ]
     
     cert = reporter.generate_audit_receipt(
         domain="elixlumi.com",
@@ -68,10 +71,22 @@ def test_executive_compliance_reporter():
         client_name="Elixlumi Ltd"
     )
     
-    assert cert["compliance_certificate_id"].startswith("GS-CERT-")
-    assert cert["standards_compliance"]["eu_nis2_directive"]["article_21_cyber_risk_management"] == "VERIFIED_COMPLIANT"
-    assert cert["standards_compliance"]["iso_iec_42001_ai_governance"]["clause_8_system_verification"] == "FORMAL_Z3_PROOF_ATTACHED"
-    assert cert["mathematical_safety_certification"]["formal_smt_solver_verdict"] == "UNSAT_SAFE"
+    assert cert["compliance_certificate_id"].startswith("GS-RCPT-")
+    assert cert["receipt_type"] == "OPERATIONAL_AUDIT_EVIDENCE_RECEIPT"
+    assert "certification_disclaimer" in cert
+    assert cert["standards_compliance"]["eu_nis2_directive"]["article_21_cyber_risk_management"] == "SUPPORTS_ARTICLE_21_CONTROLS"
+    assert cert["standards_compliance"]["iso_iec_42001_ai_governance"]["clause_8_system_verification"] == "Z3_SUBSET_UNSAT_VERIFIED"
+    assert cert["mathematical_safety_certification"]["formal_smt_solver_verdict"] == "UNSAT_FOR_MODELED_SUBSET"
+
+    partial_cert = reporter.generate_audit_receipt(
+        domain="elixlumi.com",
+        audit_id="audit_run_100",
+        safety_bounds=safety_bounds,
+        remediation_results=[{"cwe": "CWE-1021", "smt_verified": False}],
+        client_name="Elixlumi Ltd",
+    )
+    assert partial_cert["standards_compliance"]["eu_nis2_directive"]["article_21_cyber_risk_management"] == "MANUAL_REVIEW_REQUIRED"
+    assert partial_cert["mathematical_safety_certification"]["formal_smt_solver_verdict"] == "INCOMPLETE_OR_NOT_MODELED"
 
 
 def test_executable_regression_verification_metrics():

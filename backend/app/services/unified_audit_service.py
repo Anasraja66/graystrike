@@ -31,6 +31,7 @@ from backend.app.services.real_url_scanner import RealURLScanner
 from backend.app.services.regression_test_synthesizer import RegressionTestSynthesizer
 from backend.app.services.audit_telemetry_store import audit_telemetry_store
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
+from backend.app.services.domain_verification import domain_verification_service
 
 
 class AuditRequest(BaseModel):
@@ -40,6 +41,7 @@ class AuditRequest(BaseModel):
     user_role: Optional[str] = "secops_admin"
     auto_remediate: Optional[bool] = True
     scan_mode: Literal["live", "demo"] = "live"
+    require_verified_domain: bool = True
     auth_headers: Optional[Dict[str, str]] = None
     package_json_content: Optional[str] = None
     requirements_txt_content: Optional[str] = None
@@ -111,6 +113,35 @@ class UnifiedAuditService:
             }
 
         # ---------------------------------------------------------
+        # Step 2.5: Domain Ownership Verification Gate (Live Mode)
+        # ---------------------------------------------------------
+        domain_verif_status: Dict[str, Any]
+        if request.scan_mode == "live":
+            if request.require_verified_domain and not domain_verification_service.is_verified(domain):
+                challenge = domain_verification_service.issue_challenge(url)
+                return {
+                    "status": "BLOCKED_UNVERIFIED_DOMAIN",
+                    "layer": "DomainOwnershipGate",
+                    "error": f"Live scanning requires verified domain ownership for '{domain}'.",
+                    "target_url": url,
+                    "target_domain": domain,
+                    "challenge": challenge,
+                    "demo_fallback_available": True,
+                    "timestamp": time.time(),
+                }
+            domain_verif_status = domain_verification_service.get_verification_status(domain) or {
+                "verified": False,
+                "domain": domain,
+                "method": "EXPLICIT_OPT_OUT",
+            }
+        else:
+            domain_verif_status = {
+                "verified": False,
+                "domain": domain,
+                "method": "SANDBOX_DEMO_NO_TARGET_TRAFFIC",
+            }
+
+        # ---------------------------------------------------------
         # Step 3: Live URL Inspection vs Explicit Sandbox Demo Mode
         # ---------------------------------------------------------
         discovered_endpoints: List[str] = []
@@ -169,48 +200,7 @@ class UnifiedAuditService:
             dependency_findings.extend(dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content).get("findings", []))
 
         # ---------------------------------------------------------
-        # Step 4: Multi-Agent P2P Byzantine Consensus & Agent Audit Logs
-        # ---------------------------------------------------------
-        peers = ["peer_deepseek", "peer_llama", "peer_qwen", "peer_mistral"]
-        quorum = DecentralizedP2PQuorum(peers, byzantine_threshold_f=1)
-        quorum_status: List[Dict[str, Any]] = []
-        agent_audit_log: List[Dict[str, Any]] = []
-
-        for finding in discovered_findings:
-            prop_id = f"prop_{finding['cwe'].lower().replace('-', '_')}"
-            quorum.propose_patch("peer_deepseek", prop_id, {"cwe": finding["cwe"], "location": finding["location"]})
-
-            quorum.cast_peer_vote("peer_deepseek", prop_id, True)
-            quorum.cast_peer_vote("peer_llama", prop_id, True)
-            res = quorum.cast_peer_vote("peer_qwen", prop_id, True)
-            # Track non-voting / conservative peer for audit transparency
-            quorum.cast_peer_vote("peer_mistral", prop_id, finding.get("severity") in {"CRITICAL", "HIGH", "MEDIUM"})
-
-            signers = (res or {}).get("signers", [])
-            quorum_reached = bool((res or {}).get("quorum_reached", False))
-
-            quorum_status.append({
-                "cwe": finding["cwe"],
-                "quorum_reached": quorum_reached,
-                "required_quorum": quorum.quorum_size,
-                "signers": signers,
-            })
-            agent_audit_log.append({
-                "cwe": finding["cwe"],
-                "proposal_id": prop_id,
-                "evidence_ref": finding.get("evidence", {"location": finding["location"]}),
-                "votes": {
-                    "peer_deepseek": "APPROVE",
-                    "peer_llama": "APPROVE",
-                    "peer_qwen": "APPROVE",
-                    "peer_mistral": "APPROVE" if finding.get("severity") in {"CRITICAL", "HIGH", "MEDIUM"} else "ABSTAIN_LOW_RISK",
-                },
-                "quorum_decision": "COMMITTED" if quorum_reached else "PENDING",
-                "timestamp": time.time(),
-            })
-
-        # ---------------------------------------------------------
-        # Step 5: Fail-Safe CEGIS Neuro-Symbolic Verification & Repair
+        # Step 4: Fail-Safe CEGIS Neuro-Symbolic Verification & Repair
         # ---------------------------------------------------------
         remediation_results: List[Dict[str, Any]] = []
         modeled_checks = 0
@@ -253,6 +243,81 @@ class UnifiedAuditService:
                     finding["cwe"], repaired_code or ""
                 ),
                 "repair_time_ms": repair_time_ms,
+            })
+
+        # ---------------------------------------------------------
+        # Step 5: Evidence-Based Deterministic Quorum & Agent Audit Logs
+        # ---------------------------------------------------------
+        evaluators = [
+            "evidence_inspector",
+            "severity_policy_evaluator",
+            "patch_regression_evaluator",
+            "z3_subset_verifier",
+        ]
+        quorum = DecentralizedP2PQuorum(evaluators, byzantine_threshold_f=1)
+        quorum_status: List[Dict[str, Any]] = []
+        agent_audit_log: List[Dict[str, Any]] = []
+
+        for idx, item in enumerate(remediation_results):
+            prop_id = f"prop_{idx}_{item['cwe'].lower().replace('-', '_')}"
+            quorum.propose_patch(
+                "evidence_inspector",
+                prop_id,
+                {"cwe": item["cwe"], "location": item["location"]},
+            )
+
+            has_evidence = bool(item.get("evidence")) and bool(item.get("reproduction_steps"))
+            evidence_status = "APPROVE" if has_evidence else "DISSENT_INSUFFICIENT_EVIDENCE"
+
+            is_actionable_sev = item.get("severity") in {"CRITICAL", "HIGH", "MEDIUM"} and bool(item.get("repaired_code"))
+            sev_status = "APPROVE" if is_actionable_sev else "ABSTAIN_LOW_RISK"
+
+            reg = item.get("regression_verification") or {}
+            reg_executed = bool(reg.get("executed", False))
+            reg_ok = reg_executed and bool(reg.get("regression_passed", False)) and int(reg.get("false_negatives", 0)) == 0
+            reg_status = (
+                "APPROVE"
+                if reg_ok
+                else ("REJECT_REGRESSION_FAILED" if reg_executed else "ABSTAIN_NO_REGRESSION_ORACLE")
+            )
+
+            z3_ok = bool(item.get("smt_verified", False))
+            if z3_ok:
+                z3_status = "APPROVE"
+            elif item.get("z3_verdict") == "NOT_MODELED_IN_Z3":
+                z3_status = "ABSTAIN_NOT_MODELED_IN_Z3"
+            else:
+                z3_status = "REJECT_Z3_FAIL_CLOSED"
+
+            quorum.cast_peer_vote("evidence_inspector", prop_id, has_evidence)
+            quorum.cast_peer_vote("severity_policy_evaluator", prop_id, is_actionable_sev)
+            quorum.cast_peer_vote("patch_regression_evaluator", prop_id, reg_ok)
+            quorum.cast_peer_vote("z3_subset_verifier", prop_id, z3_ok)
+
+            prop_state = quorum.proposals.get(prop_id, {})
+            signers = list(quorum.votes.get(prop_id, {}).keys())
+            quorum_reached = prop_state.get("status") == "COMMITTED"
+
+            quorum_status.append({
+                "cwe": item["cwe"],
+                "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
+                "quorum_reached": quorum_reached,
+                "required_quorum": quorum.quorum_size,
+                "signers": signers,
+            })
+            agent_audit_log.append({
+                "cwe": item["cwe"],
+                "proposal_id": prop_id,
+                "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
+                "evidence_ref": item.get("evidence", {"location": item["location"]}),
+                "votes": {
+                    "evidence_inspector": evidence_status,
+                    "severity_policy_evaluator": sev_status,
+                    "patch_regression_evaluator": reg_status,
+                    "z3_subset_verifier": z3_status,
+                },
+                "quorum_decision": "COMMITTED" if quorum_reached else "HUMAN_REVIEW_REQUIRED",
+                "timestamp": time.time(),
             })
 
         # ---------------------------------------------------------
@@ -299,6 +364,8 @@ class UnifiedAuditService:
             "scan_mode": scan_mode_label,
             "target_url": url,
             "target_domain": domain,
+            "domain_verification": domain_verif_status,
+            "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
             "audit_duration_seconds": elapsed_sec,
             "http_telemetry": http_telemetry,
             "discovered_endpoints": discovered_endpoints,
@@ -314,9 +381,12 @@ class UnifiedAuditService:
             "agent_audit_log": agent_audit_log,
             "safety_bounds_guarantee": safety_bounds,
             "compliance_readiness": {
-                "eu_nis2": "COMPLIANT_ARTICLE_21" if ok_f else "REVIEW_REQUIRED",
-                "iso_42001": "VERIFIED_AI_SYSTEM_SAFETY" if ok_f else "PARTIAL_VERIFICATION",
-                "soc2_cc7": "CRYPTOGRAPHIC_AUDIT_TRAIL_ACTIVE",
+                "eu_nis2": "SUPPORTS_ARTICLE_21_WORKFLOW" if ok_f else "MANUAL_REMEDIATION_REQUIRED",
+                "iso_42001": "AI_GOVERNANCE_EVIDENCE_LOGGED" if ok_f else "PARTIAL_EVIDENCE_LOGGED",
+                "soc2_cc7": "HASH_CHAINED_AUDIT_LOG_RECORDED",
+                "certification_disclaimer": (
+                    "Operational security telemetry only; does not constitute formal regulatory certification or third-party audit attestation."
+                ),
             },
             "human_approval_gate": human_gate,
             "limitations": limitations,
