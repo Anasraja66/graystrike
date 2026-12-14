@@ -45,3 +45,7 @@ weasyprint==62.3
 # Utilities
 dnspython==2.7.0
 structlog==24.4.0
+
+# Formal Verification & Local DB Fallback
+z3-solver==4.13.0.0
+aiosqlite==0.20.0

@@ -1,0 +1,12 @@
+.venv
+venv
+__pycache__
+*.pyc
+node_modules
+.next
+.pytest_cache
+.git
+*.db
+*.log
+elixlumi_security_audit_report.pdf
+remediation_pack_elixlumi/

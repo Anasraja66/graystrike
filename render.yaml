@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: graystrike-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://graystrikes.lovable.app,https://graystrike-risk.lovable.app,http://localhost:5174

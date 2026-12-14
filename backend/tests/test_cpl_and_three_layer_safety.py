@@ -146,3 +146,19 @@ def test_compositional_safety_bounds():
     assert bounds["naive_independence_product"] == 0.7866
     # Upstream filtering gain = 0.8573 - 0.7866 > 0.07
     assert bounds["upstream_filtering_gain"] > 0.07
+
+
+def test_empirical_bounds_calibration_from_logs():
+    prior = CompositionalSafetyEvaluator.calibrate_bounds_from_logs([])
+    assert prior["calibration_mode"] == "ILLUSTRATIVE_PRIOR"
+    assert prior["sample_size"] == 0
+
+    sample_logs = [
+        {"status": "AUDIT_COMPLETE_REMEDIATED", "z3_verdicts": [{"smt_verified": True}, {"smt_verified": True}]},
+        {"status": "AUDIT_COMPLETE_WITH_UNVERIFIED_ITEMS", "z3_verdicts": [{"smt_verified": True}, {"smt_verified": False}]},
+    ]
+    calibrated = CompositionalSafetyEvaluator.calibrate_bounds_from_logs(sample_logs)
+    assert calibrated["calibration_mode"] == "EMPIRICAL_LAPLACE_SMOOTHED"
+    assert calibrated["sample_size"] == 2
+    assert calibrated["verdicts_sampled"] == 4
+    assert calibrated["B4_chain_rule_guarantee"] > 0.0

@@ -213,3 +213,45 @@ class CompositionalSafetyEvaluator:
             "conditional_probabilities": {"p_O_given_U": p_O_given_U, "p_F_given_OU": p_F_given_OU},
             "failure_probabilities": {"f_U": round(f_U, 4), "f_O": round(f_O, 4), "f_F": round(f_F, 4)}
         }
+
+    @classmethod
+    def calibrate_bounds_from_logs(cls, audit_logs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Empirically estimates (p_U, p_{O|U}, p_{F|OU}) from logged execution traces using Laplace smoothing.
+        Explicitly distinguishes calibrated empirical bounds from illustrative priors when sample size is 0.
+        """
+        n_runs = len(audit_logs)
+        if n_runs == 0:
+            baseline = cls.calculate_bounds()
+            baseline["calibration_mode"] = "ILLUSTRATIVE_PRIOR"
+            baseline["sample_size"] = 0
+            return baseline
+
+        u_ok = sum(1 for r in audit_logs if r.get("status") != "BLOCKED_BY_POLICY")
+        o_ok = sum(1 for r in audit_logs if r.get("status") not in {"BLOCKED_BY_POLICY", "BLOCKED_BY_ODD", "BLOCKED_SSRF_RISK"})
+
+        total_verdicts = 0
+        verified_verdicts = 0
+        for rec in audit_logs:
+            for zv in rec.get("z3_verdicts", []):
+                total_verdicts += 1
+                if zv.get("smt_verified"):
+                    verified_verdicts += 1
+
+        # Laplace-smoothed rates (alpha=1, beta=1)
+        p_U = round((u_ok + 1.0) / (n_runs + 2.0), 4)
+        p_O_given_U = round((o_ok + 1.0) / (max(1, u_ok) + 2.0), 4)
+        p_F_given_OU = round((verified_verdicts + 1.0) / (total_verdicts + 2.0), 4)
+
+        result = cls.calculate_bounds(
+            p_U=p_U,
+            p_O=p_O_given_U,
+            p_F=p_F_given_OU,
+            p_O_given_U=p_O_given_U,
+            p_F_given_OU=p_F_given_OU,
+            rho_pairwise_cofailure=0.02,
+        )
+        result["calibration_mode"] = "EMPIRICAL_LAPLACE_SMOOTHED"
+        result["sample_size"] = n_runs
+        result["verdicts_sampled"] = total_verdicts
+        return result

@@ -10,6 +10,7 @@ from backend.app.services.audit_telemetry_store import (
 from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.ssrf_guard import SSRFBlockedError
+from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
 
 router = APIRouter(prefix="/audit", tags=["Autonomous Audit & Remediation"])
 
@@ -98,9 +99,10 @@ async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
 
 @router.get("/logs")
 async def get_audit_logs(limit: int = 20) -> Dict[str, Any]:
-    """Returns recent agent audit trails, Z3 verdicts, and human approval gate statuses."""
+    """Returns recent agent audit trails, Z3 verdicts, human approval gate statuses, and empirically calibrated bounds."""
     logs: List[Dict[str, Any]] = audit_telemetry_store.get_recent_logs(limit=limit)
-    return {"count": len(logs), "logs": logs}
+    calibrated = CompositionalSafetyEvaluator.calibrate_bounds_from_logs(logs)
+    return {"count": len(logs), "calibrated_bounds": calibrated, "logs": logs}
 
 
 @router.post("/{audit_id}/decision")
