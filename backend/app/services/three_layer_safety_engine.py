@@ -91,7 +91,10 @@ class OperationalAssuranceLayer:
         requested_steps = world_state.get("plan_horizon", 1)
 
         # ODD Membership: w in W_ODD
-        branch_valid = any(target_branch.startswith(b) for b in self.allowed_branches)
+        branch_valid = (
+            target_branch in {"main", "master", "develop"}
+            or target_branch.startswith("graystrike/auto-fix")
+        )
         if not branch_valid:
             return False, {
                 "reason": f"Target branch '{target_branch}' outside certified ODD",
@@ -106,10 +109,17 @@ class OperationalAssuranceLayer:
                 "mrc_triggered": True
             }
 
+        if requested_steps <= 0 or requested_steps > self.max_execution_horizon:
+            return False, {
+                "reason": f"Requested horizon '{requested_steps}' outside ODD envelope [1..{self.max_execution_horizon}]",
+                "layer": "Sigma_O",
+                "mrc_triggered": True
+            }
+
         # Autonomy envelope: E(w) = (L, Pi, H)
         autonomy_level = "L2_ASSISTED" if requested_steps <= 5 else "L3_CONDITIONAL_AUTONOMOUS"
         permitted_tools = ["ast_transform", "z3_smt_solve", "git_create_branch", "git_post_pr_comment"]
-        actual_horizon = min(requested_steps, self.max_execution_horizon)
+        actual_horizon = requested_steps
 
         return True, {
             "status": "APPROVED",

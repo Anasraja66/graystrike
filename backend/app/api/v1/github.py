@@ -32,6 +32,16 @@ class HumanApprovalRequest(BaseModel):
     reviewer: str = Field(..., min_length=2, description="Authorized human engineer/reviewer")
 
 
+class CreateRemediationPRRequest(BaseModel):
+    repository: str = Field(..., description="GitHub repo owner/name")
+    base_branch: str = Field("main", description="Protected base branch to target via PR")
+    file_path: str = Field(..., description="Target source file path in repository")
+    repaired_code: str = Field(..., description="Synthesized & Z3-checked source file content")
+    pr_number: int = Field(1, description="Source PR or issue reference number")
+    cwe_id: str = Field("CWE-89", description="CWE classification")
+    github_token: Optional[str] = Field(None, description="Optional scoped GitHub token (never persisted)")
+
+
 @router.post("/webhook")
 async def github_webhook_receiver(
     request: Request,
@@ -94,6 +104,20 @@ async def record_pr_human_decision(request: HumanApprovalRequest):
         branch=request.remediation_branch,
         decision=request.decision,
         reviewer=request.reviewer,
+    )
+
+
+@router.post("/create-remediation-pr")
+async def create_isolated_remediation_pr(request: CreateRemediationPRRequest):
+    """Creates an isolated auto-fix branch and opens a Pull Request via GitHub REST API."""
+    return github_remediation_bot.push_isolated_remediation_pr(
+        repo=request.repository,
+        base_branch=request.base_branch,
+        file_path=request.file_path,
+        repaired_code=request.repaired_code,
+        pr_number=request.pr_number,
+        cwe_id=request.cwe_id,
+        github_token=request.github_token,
     )
 
 

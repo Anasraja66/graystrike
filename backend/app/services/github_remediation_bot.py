@@ -9,18 +9,25 @@ References:
 - EU AI Act Article 14 (Automated Human-in-the-Loop Oversight)
 - ISO 42001 (Artificial Intelligence Management System)
 """
+import base64
 import os
 import time
 import hmac
 import hashlib
 import json
 import logging
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
+import httpx
 from dotenv import load_dotenv
 
-from app.services.cegis_repair_engine import CEGISRepairEngine
-from app.services.live_llm_debate_router import live_llm_debate_router
-from app.services.regression_test_synthesizer import RegressionTestSynthesizer
+try:
+    from backend.app.services.cegis_repair_engine import CEGISRepairEngine
+    from backend.app.services.live_llm_debate_router import live_llm_debate_router
+    from backend.app.services.regression_test_synthesizer import RegressionTestSynthesizer
+except ImportError:  # pragma: no cover
+    from app.services.cegis_repair_engine import CEGISRepairEngine
+    from app.services.live_llm_debate_router import live_llm_debate_router
+    from app.services.regression_test_synthesizer import RegressionTestSynthesizer
 
 load_dotenv()
 logger = logging.getLogger("graystrike.github_bot")
@@ -87,8 +94,169 @@ class GitHubRemediationBot:
 
         return hmac.compare_digest(computed_sig, expected_sig)
 
-    def process_webhook_event(self, event_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Processes incoming GitHub webhook events."""
+    def fetch_pr_changed_code(
+        self,
+        repo: str,
+        pr_number: int,
+        github_token: Optional[str] = None,
+    ) -> Optional[Tuple[str, str]]:
+        """Fetches the primary changed source file from a GitHub PR via REST API."""
+        token = (github_token or os.getenv("GITHUB_TOKEN", "")).strip()
+        if not token or "/" not in repo:
+            return None
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "GrayStrike-Remediation-Bot/1.0",
+        }
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                files_resp = client.get(
+                    f"https://api.github.com/repos/{repo}/pulls/{pr_number}/files",
+                    headers=headers,
+                )
+                if files_resp.status_code >= 300:
+                    return None
+                files = files_resp.json()
+                for item in files:
+                    filename = str(item.get("filename") or "")
+                    if not filename.endswith((".js", ".ts", ".jsx", ".tsx", ".py")):
+                        continue
+                    contents_url = item.get("contents_url")
+                    if not contents_url:
+                        continue
+                    file_resp = client.get(contents_url, headers=headers)
+                    if file_resp.status_code >= 300:
+                        continue
+                    file_json = file_resp.json()
+                    raw_b64 = file_json.get("content")
+                    if raw_b64:
+                        decoded = base64.b64decode(raw_b64).decode("utf-8", errors="replace")
+                        return filename, decoded
+        except Exception as exc:
+            logger.warning("GitHub PR file fetch failed for %s#%s: %s", repo, pr_number, exc)
+        return None
+
+    def push_isolated_remediation_pr(
+        self,
+        repo: str,
+        base_branch: str,
+        file_path: str,
+        repaired_code: str,
+        pr_number: int,
+        cwe_id: str,
+        github_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Creates an isolated branch, commits the verified patch, and opens a GitHub PR (never directly on main)."""
+        remediation_branch = f"graystrike/auto-fix-{cwe_id.lower()}-pr-{pr_number}"
+        branch_guard = self.enforce_branch_safety(remediation_branch)
+        if branch_guard["is_protected"]:
+            return {"status": "BLOCKED_PROTECTED_BRANCH", "reason": branch_guard["reason"]}
+
+        token = (github_token or os.getenv("GITHUB_TOKEN", "")).strip()
+        if not token:
+            return {
+                "status": "DRY_RUN_NO_GITHUB_TOKEN",
+                "repository": repo,
+                "base_branch": base_branch,
+                "remediation_branch": remediation_branch,
+                "file_path": file_path,
+                "message": "Provide github_token or GITHUB_TOKEN env var to create branch and open PR automatically.",
+            }
+
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "GrayStrike-Remediation-Bot/1.0",
+        }
+        api_root = f"https://api.github.com/repos/{repo}"
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                ref_resp = client.get(f"{api_root}/git/ref/heads/{base_branch}", headers=headers)
+                if ref_resp.status_code >= 300:
+                    return {"status": "GITHUB_API_ERROR", "step": "get_base_ref", "http_status": ref_resp.status_code}
+                base_sha = ref_resp.json()["object"]["sha"]
+
+                create_branch_resp = client.post(
+                    f"{api_root}/git/refs",
+                    headers=headers,
+                    json={"ref": f"refs/heads/{remediation_branch}", "sha": base_sha},
+                )
+                if create_branch_resp.status_code >= 300 and create_branch_resp.status_code != 422:
+                    return {
+                        "status": "GITHUB_API_ERROR",
+                        "step": "create_branch",
+                        "http_status": create_branch_resp.status_code,
+                    }
+
+                file_meta_resp = client.get(
+                    f"{api_root}/contents/{file_path}",
+                    params={"ref": remediation_branch},
+                    headers=headers,
+                )
+                file_sha = file_meta_resp.json().get("sha") if file_meta_resp.status_code == 200 else None
+
+                encoded_content = base64.b64encode(repaired_code.encode("utf-8")).decode("ascii")
+                commit_body: Dict[str, Any] = {
+                    "message": f"fix(security): remediate {cwe_id} via GrayStrike Z3-checked patch",
+                    "content": encoded_content,
+                    "branch": remediation_branch,
+                }
+                if file_sha:
+                    commit_body["sha"] = file_sha
+
+                commit_resp = client.put(
+                    f"{api_root}/contents/{file_path}",
+                    headers=headers,
+                    json=commit_body,
+                )
+                if commit_resp.status_code >= 300:
+                    return {
+                        "status": "GITHUB_API_ERROR",
+                        "step": "commit_file",
+                        "http_status": commit_resp.status_code,
+                    }
+
+                pr_resp = client.post(
+                    f"{api_root}/pulls",
+                    headers=headers,
+                    json={
+                        "title": f"[GrayStrike] Remediate {cwe_id} in {file_path}",
+                        "head": remediation_branch,
+                        "base": base_branch,
+                        "body": (
+                            f"Automated isolated remediation for **{cwe_id}** (`PR #{pr_number}`).\n\n"
+                            "- **Z3 Check:** Passed within modeled invariant subset\n"
+                            "- **Direct push to protected branch:** Blocked (human merge approval required)"
+                        ),
+                    },
+                )
+                if pr_resp.status_code >= 300:
+                    return {
+                        "status": "GITHUB_API_ERROR",
+                        "step": "create_pull_request",
+                        "http_status": pr_resp.status_code,
+                    }
+                pr_data = pr_resp.json()
+                return {
+                    "status": "PR_OPENED",
+                    "repository": repo,
+                    "remediation_branch": remediation_branch,
+                    "base_branch": base_branch,
+                    "pr_number": pr_data.get("number"),
+                    "pr_url": pr_data.get("html_url"),
+                    "requires_human_merge": True,
+                }
+        except Exception as exc:
+            return {"status": "GITHUB_API_ERROR", "step": "request", "error": str(exc)}
+
+    def process_webhook_event(
+        self,
+        event_type: str,
+        payload: Dict[str, Any],
+        github_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Processes incoming GitHub webhook events using inline snippet or live GitHub PR API fetch."""
         if event_type == "pull_request":
             action = payload.get("action")
             if action in ["opened", "synchronize", "reopened"]:
@@ -97,21 +265,25 @@ class GitHubRemediationBot:
                 repo = payload.get("repository", {}).get("full_name", "enterprise-client/secure-backend")
                 head_sha = pr.get("head", {}).get("sha", "a1b2c3d4e5f6")
 
-                # Analyze PR changes
+                inline_snippet = payload.get("code_snippet")
+                file_name = payload.get("file_name", "src/controllers/userController.js")
+                if not inline_snippet:
+                    fetched = self.fetch_pr_changed_code(repo, int(pr_number), github_token=github_token)
+                    if not fetched:
+                        return {
+                            "status": "SKIPPED_NO_SOURCE_AND_TOKEN",
+                            "pr_number": pr_number,
+                            "repository": repo,
+                            "message": "Provide payload code_snippet or configure GITHUB_TOKEN to fetch PR changed files.",
+                        }
+                    file_name, inline_snippet = fetched
+
                 return self.simulate_pr_security_check(
-                    pr_number=pr_number,
+                    pr_number=int(pr_number),
                     repo=repo,
                     commit_sha=head_sha,
-                    file_name="src/controllers/userController.js",
-                    code_content=payload.get("code_snippet") or (
-                        "const express = require('express');\n"
-                        "const app = express();\n"
-                        "app.get('/api/users', async (req, res) => {\n"
-                        "    const query = 'SELECT * FROM users WHERE id = ' + req.query.id;\n"
-                        "    const [rows] = await db.query(query);\n"
-                        "    res.json(rows);\n"
-                        "});"
-                    )
+                    file_name=file_name,
+                    code_content=inline_snippet,
                 )
 
         return {

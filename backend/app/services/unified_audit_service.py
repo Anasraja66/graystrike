@@ -57,7 +57,12 @@ class UnifiedAuditService:
         self.url_scanner = RealURLScanner()
         self.regression_synthesizer = RegressionTestSynthesizer()
 
-    def run_url_security_audit(self, request: AuditRequest) -> Dict[str, Any]:
+    def run_url_security_audit(
+        self,
+        request: AuditRequest,
+        owner_org_id: str = "public",
+        owner_user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         start_time = time.time()
         raw_url = (request.target_url or "").strip()
 
@@ -392,7 +397,12 @@ class UnifiedAuditService:
             "limitations": limitations,
             "pull_request_branch": pr_branch,
         }
-        response_payload["audit_id"] = audit_telemetry_store.record_audit(response_payload)
+        response_payload["owner_org_id"] = owner_org_id or "public"
+        response_payload["audit_id"] = audit_telemetry_store.record_audit(
+            response_payload,
+            owner_org_id=owner_org_id or "public",
+            owner_user_id=owner_user_id,
+        )
         return response_payload
 
     def _demo_simulation_findings(self, target_url: str) -> List[Dict[str, Any]]:

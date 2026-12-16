@@ -5,9 +5,12 @@ so non-technical business owners can protect production sites without editing so
 """
 
 from typing import Dict, Any, List, Optional, Literal
+import os
 import time
 import uuid
+import httpx
 
+from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 
 
@@ -69,8 +72,10 @@ class CloudWAFShieldService:
         target_url_or_domain: str,
         cwe_ids: Optional[List[str]] = None,
         provider: Literal["cloudflare", "nginx"] = "cloudflare",
+        cloudflare_api_token: Optional[str] = None,
+        cloudflare_zone_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Generates virtual-patching rules for the target domain and activates a tracked shield state."""
+        """Generates virtual-patching rules and pushes to Cloudflare WAF API when zone/token are supplied."""
         validated = SSRFGuard.validate_url(target_url_or_domain, resolve_dns=False)
         domain = validated.hostname
 
@@ -91,6 +96,49 @@ class CloudWAFShieldService:
                 "rule_snippet": rule_body,
             })
 
+        token = (cloudflare_api_token or os.getenv("CLOUDFLARE_API_TOKEN", "")).strip()
+        zone_id = (cloudflare_zone_id or os.getenv("CLOUDFLARE_ZONE_ID", "")).strip()
+        remote_deployed = False
+        deployment_mode = "MANUAL_RULE_EXPORT"
+        remote_ruleset_id: Optional[str] = None
+        remote_error: Optional[str] = None
+
+        if provider == "cloudflare" and token and zone_id and rules_generated:
+            cf_endpoint = (
+                f"https://api.cloudflare.com/client/v4/zones/{zone_id}/rulesets/phases/"
+                "http_request_firewall_custom/entrypoint"
+            )
+            cf_rules = [
+                {
+                    "action": "block" if r["action"] == "BLOCK" else "log",
+                    "expression": r["rule_snippet"],
+                    "description": f"GrayStrike {r['cwe']}: {r['rule_name']}",
+                    "enabled": True,
+                }
+                for r in rules_generated
+            ]
+            try:
+                with httpx.Client(timeout=8.0) as client:
+                    resp = client.put(
+                        cf_endpoint,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Content-Type": "application/json",
+                        },
+                        json={"rules": cf_rules},
+                    )
+                body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+                if resp.status_code < 300 and body.get("success"):
+                    remote_deployed = True
+                    deployment_mode = "CLOUDFLARE_API_LIVE_PUSH"
+                    remote_ruleset_id = (body.get("result") or {}).get("id")
+                else:
+                    deployment_mode = "CLOUDFLARE_API_ERROR_FALLBACK"
+                    remote_error = f"Cloudflare API returned HTTP {resp.status_code}"
+            except Exception as exc:
+                deployment_mode = "CLOUDFLARE_API_ERROR_FALLBACK"
+                remote_error = f"Cloudflare API push failed: {exc}"
+
         shield_id = f"shd_{uuid.uuid4().hex[:10]}"
         shield_record = {
             "status": "SHIELD_ACTIVE",
@@ -98,24 +146,67 @@ class CloudWAFShieldService:
             "domain": domain,
             "provider": provider,
             "protection_mode": "ZERO_CODE_VIRTUAL_PATCHING",
+            "deployment_mode": deployment_mode,
+            "remote_deployed": remote_deployed,
+            "remote_ruleset_id": remote_ruleset_id,
+            "remote_zone_id": zone_id if remote_deployed else None,
+            "remote_error": remote_error,
             "active_waf_rules": len(rules_generated),
             "rules": rules_generated,
             "rollback_supported": True,
             "activated_at": time.time(),
-            "deployment_note": "Deploy the generated edge rules in Cloudflare WAF Rules / Nginx server block — zero app code edits required.",
+            "deployment_note": (
+                "Live rules deployed to Cloudflare WAF Ruleset API."
+                if remote_deployed
+                else "Deploy the generated edge rules in Cloudflare WAF Rules / Nginx server block — zero app code edits required."
+            ),
         }
         self.active_shields[domain] = shield_record
+        persistence_store.save_shield(shield_record)
         return shield_record
 
-    def deactivate_shield(self, target_url_or_domain: str) -> Dict[str, Any]:
+    def deactivate_shield(
+        self,
+        target_url_or_domain: str,
+        cloudflare_api_token: Optional[str] = None,
+        cloudflare_zone_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         validated = SSRFGuard.validate_url(target_url_or_domain, resolve_dns=False)
         domain = validated.hostname
-        removed = self.active_shields.pop(domain, None)
+        removed = self.active_shields.pop(domain, None) or persistence_store.delete_shield(domain)
+        if removed is not None:
+            persistence_store.delete_shield(domain)
+
+        remote_cleared = False
+        token = (cloudflare_api_token or os.getenv("CLOUDFLARE_API_TOKEN", "")).strip()
+        zone_id = (cloudflare_zone_id or (removed or {}).get("remote_zone_id") or os.getenv("CLOUDFLARE_ZONE_ID", "")).strip()
+        if removed and removed.get("remote_deployed") and token and zone_id:
+            try:
+                cf_endpoint = (
+                    f"https://api.cloudflare.com/client/v4/zones/{zone_id}/rulesets/phases/"
+                    "http_request_firewall_custom/entrypoint"
+                )
+                with httpx.Client(timeout=8.0) as client:
+                    resp = client.put(
+                        cf_endpoint,
+                        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                        json={"rules": []},
+                    )
+                remote_cleared = resp.status_code < 300
+            except Exception:
+                remote_cleared = False
+
         return {
             "status": "SHIELD_DEACTIVATED",
             "domain": domain,
             "was_active": removed is not None,
+            "remote_cleared": remote_cleared,
         }
+
+    def get_shield_status(self, target_url_or_domain: str) -> Optional[Dict[str, Any]]:
+        validated = SSRFGuard.validate_url(target_url_or_domain, resolve_dns=False)
+        domain = validated.hostname
+        return self.active_shields.get(domain) or persistence_store.get_shield(domain)
 
 
 cloud_waf_shield_service = CloudWAFShieldService()

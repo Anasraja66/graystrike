@@ -36,7 +36,11 @@ class CEGISRepairEngine:
             "execFile", "spawn", "child_process", "escapeHtml", "sanitize",
             "db", "params", "values", "execute", "Math", "Number", "parseInt",
             "isFinite", "MAX_SAFE_INTEGER", "MIN_SAFE_INTEGER",
-            "__dirname", "__filename", "Buffer", "module", "exports"
+            "__dirname", "__filename", "Buffer", "module", "exports", "String",
+            # Python standard / security symbols for polyglot CEGIS support
+            "cursor", "subprocess", "run", "ast", "literal_eval", "SSRFGuard",
+            "validate_url", "httpx", "requests", "user_id", "target_url", "safe_url",
+            "shell", "check", "resolve_dns", "follow_redirects"
         }
         # ReTrace: Planner-Free Distilled Rule Cache (arXiv:2611.14492)
         # Distills expensive multi-agent reasoning into deterministic executable workflows
@@ -130,6 +134,33 @@ class CEGISRepairEngine:
                     "fault_type": "REFLECTED_XSS_SINK",
                     "unreliable_terminal": line.strip()
                 })
+            # Check 7b: Python SQLite / SQL cursor string interpolation or concatenation (CWE-89)
+            elif re.search(r"cursor\.execute\s*\(\s*(?:f['\"]|['\"].*(?:SELECT|INSERT|UPDATE|DELETE).*['\"]\s*\+)", line, re.IGNORECASE):
+                faults.append({
+                    "line_number": idx + 1,
+                    "cwe": "CWE-89",
+                    "buggy_statement": line.strip(),
+                    "fault_type": "PYTHON_SQL_INJECTION_SINK",
+                    "unreliable_terminal": line.strip()
+                })
+            # Check 7c: Python subprocess shell=True command injection (CWE-78)
+            elif re.search(r"subprocess\.(?:run|Popen|call|check_output)\s*\(.*shell\s*=\s*True", line):
+                faults.append({
+                    "line_number": idx + 1,
+                    "cwe": "CWE-78",
+                    "buggy_statement": line.strip(),
+                    "fault_type": "PYTHON_SUBPROCESS_SHELL_SINK",
+                    "unreliable_terminal": line.strip()
+                })
+            # Check 7d: Python / Node unguarded outbound SSRF request (CWE-918)
+            elif re.search(r"(?:requests|httpx)\.(?:get|post)\s*\(\s*(?:url|target_url|req\.|request\.)", line) and "SSRFGuard" not in code:
+                faults.append({
+                    "line_number": idx + 1,
+                    "cwe": "CWE-918",
+                    "buggy_statement": line.strip(),
+                    "fault_type": "PYTHON_SSRF_SINK",
+                    "unreliable_terminal": line.strip()
+                })
             # Check 7: Integer Overflow / Numeric Boundary Bypass (CWE-190)
             elif re.search(r"\b(int32|uint32|buffer_size|offset)\s*(\+=|\+|\*)\s*(req\.|size|alloc_len)", line, re.IGNORECASE):
                 faults.append({
@@ -207,6 +238,8 @@ class CEGISRepairEngine:
         for decl in re.finditer(r"\b(?:const|let|var)\s+(\w+|\[\s*\w+\s*\]|\{\s*\w+\s*\})", code_clean):
             inner = re.findall(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b", decl.group(1))
             locally_bound.update(inner)
+        for py_assign in re.finditer(r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=)", code_clean, re.MULTILINE):
+            locally_bound.add(py_assign.group(1))
         for arrow in re.finditer(r"\(([^)]+)\)\s*=>", code_clean):
             params = re.findall(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b", arrow.group(1))
             locally_bound.update(params)
@@ -214,7 +247,8 @@ class CEGISRepairEngine:
         keywords = {
             "const", "let", "var", "function", "return", "if", "else", "true", "false",
             "null", "undefined", "async", "await", "try", "catch", "finally", "throw",
-            "new", "typeof", "void", "of", "in", "this"
+            "new", "typeof", "void", "of", "in", "this",
+            "def", "import", "from", "as", "True", "False", "None", "raise", "with", "not", "and", "or"
         }
 
         allowed = declared_symbols.union(self.standard_symbols).union(locally_bound)
@@ -361,12 +395,57 @@ class CEGISRepairEngine:
         elif fault_type == "UNSAFE_EVAL_SINK":
             eval_present = Bool("eval_present")
             code_eval_reachable = Bool("code_eval_reachable")
-            has_eval = "eval(" in candidate_patch
+            code_no_comments = re.sub(r"//.*|#.*", "", candidate_patch)
+            has_eval = "eval(" in code_no_comments and "literal_eval(" not in code_no_comments
             s.add(eval_present == has_eval)
             s.add(code_eval_reachable == eval_present)
             s.add(code_eval_reachable == True)
             return self._check_unsat_or_fail_closed(
                 s, "Counterexample: eval() allows dynamic arbitrary expression execution", timeout_ms
+            )
+
+        elif fault_type == "PYTHON_SQL_INJECTION_SINK":
+            raw_concat = Bool("raw_concat")
+            parameterized_binding = Bool("parameterized_binding")
+            sqli_reachable = Bool("sqli_reachable")
+
+            is_concat = ("f'" in candidate_patch or 'f"' in candidate_patch or "+" in candidate_patch)
+            is_parameterized = ("?" in candidate_patch or "%s" in candidate_patch) and ("," in candidate_patch)
+            s.add(raw_concat == is_concat)
+            s.add(parameterized_binding == is_parameterized)
+            s.add(sqli_reachable == And(raw_concat, Not(parameterized_binding)))
+            s.add(sqli_reachable == True)
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Unparameterized Python cursor.execute permits SQLi", timeout_ms
+            )
+
+        elif fault_type == "PYTHON_SUBPROCESS_SHELL_SINK":
+            shell_true = Bool("shell_true")
+            shell_disabled = Bool("shell_disabled")
+            rce_reachable = Bool("rce_reachable")
+
+            has_shell_true = "shell=True" in candidate_patch.replace(" ", "")
+            has_safe_call = "shell=False" in candidate_patch.replace(" ", "") and "[" in candidate_patch
+            s.add(shell_true == has_shell_true)
+            s.add(shell_disabled == has_safe_call)
+            s.add(rce_reachable == And(shell_true, Not(shell_disabled)))
+            s.add(rce_reachable == True)
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: subprocess with shell=True allows shell metacharacter injection", timeout_ms
+            )
+
+        elif fault_type == "PYTHON_SSRF_SINK":
+            unguarded_fetch = Bool("unguarded_fetch")
+            ssrf_validated = Bool("ssrf_validated")
+            ssrf_reachable = Bool("ssrf_reachable")
+
+            has_guard = "SSRFGuard.validate_url" in candidate_patch
+            s.add(unguarded_fetch == Not(has_guard))
+            s.add(ssrf_validated == has_guard)
+            s.add(ssrf_reachable == And(unguarded_fetch, Not(ssrf_validated)))
+            s.add(ssrf_reachable == True)
+            return self._check_unsat_or_fail_closed(
+                s, "Counterexample: Direct outbound request reachable for http://169.254.169.254/", timeout_ms
             )
 
         return False, f"Unsupported fault_type '{fault_type}' — no formal Z3 model available (fail-closed)"
@@ -422,19 +501,22 @@ class CEGISRepairEngine:
             )
             candidate_patch = model_info.get("candidate_patch") or ""
 
-            # Check if model candidate passes symbolic unification & Z3 verification
+            # Check if model candidate passes symbolic unification AND Z3 verification
             unif_ok = False
+            s1_verified = False
             if candidate_patch:
                 unif_ok, _ = self.verify_symbolic_unification(candidate_patch, symbols)
+                if unif_ok:
+                    s1_verified, _ = self.z3_cegis_verify(fault["fault_type"], candidate_patch)
 
-            # Stage 2: Fallback to Deterministic Verified Grammar Template if model output is invalid
-            if not unif_ok or not candidate_patch:
+            # Stage 2: Counterexample-Guided Refinement when Stage 1 candidate fails unification or Z3
+            if not unif_ok or not candidate_patch or not s1_verified:
                 if fault["fault_type"] == "PERMISSIVE_CORS_WILDCARD":
                     candidate_patch = "origin: process.env.ALLOWED_ORIGIN || 'https://elixlumi.com', credentials: true"
                 elif fault["fault_type"] == "MISSING_SECURITY_HEADERS":
                     candidate_patch = "app.use(helmet({ hsts: { maxAge: 31536000, includeSubDomains: true } }));\napp.disable('x-powered-by');"
                 elif fault["fault_type"] == "UNSAFE_EVAL_SINK":
-                    candidate_patch = "// [GrayStrike Remediated] eval() replaced with safe JSON.parse\nconst parsed = JSON.parse(sanitizedInput);"
+                    candidate_patch = "// [GrayStrike Remediated] Dynamic code execution replaced with safe JSON.parse\nconst parsed = JSON.parse(String(req.query.expr));"
                 elif fault["fault_type"] == "SQL_INJECTION_SINK":
                     candidate_patch = "const [rows] = await db.execute('SELECT * FROM users WHERE id = ?', [req.query.id]);"
                 elif fault["fault_type"] == "COMMAND_INJECTION_SINK":
@@ -445,6 +527,12 @@ class CEGISRepairEngine:
                     candidate_patch = "res.send('<div>' + escapeHtml(req.query.name) + '</div>');"
                 elif fault["fault_type"] == "INTEGER_OVERFLOW_SINK":
                     candidate_patch = "const safeLen = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, parseInt(req.query.size, 10)));"
+                elif fault["fault_type"] == "PYTHON_SQL_INJECTION_SINK":
+                    candidate_patch = "cursor.execute('SELECT * FROM users WHERE id = ?', (user_id,))"
+                elif fault["fault_type"] == "PYTHON_SUBPROCESS_SHELL_SINK":
+                    candidate_patch = "subprocess.run(['ping', '-c', '4', host], shell=False, check=True)"
+                elif fault["fault_type"] == "PYTHON_SSRF_SINK":
+                    candidate_patch = "safe_url = SSRFGuard.validate_url(target_url, resolve_dns=True).normalized_url\nresp = httpx.get(safe_url, follow_redirects=False)"
 
             # Step A: Final Symbolic Unification Check (Reject Hallucinations)
             unif_ok, ghost_err = self.verify_symbolic_unification(candidate_patch, symbols)

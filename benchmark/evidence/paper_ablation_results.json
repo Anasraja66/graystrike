@@ -1,0 +1,94 @@
+{
+  "generated_at_epoch": 1797402553.4038866,
+  "environment": "Local Python + Z3 SMT Deterministic Execution",
+  "experiment_e1_polyglot_cegis": {
+    "corpus_size": 20,
+    "vulnerable_samples": 12,
+    "hardened_negative_controls": 8,
+    "tp": 12,
+    "fp": 0,
+    "fn": 0,
+    "tn": 8,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "z3_unsat_verified_fixes": 12,
+    "regression_oracle_passed": 12,
+    "ghost_hallucination_rejected": "10/10",
+    "mean_repair_latency_ms": 1799.31,
+    "max_repair_latency_ms": 3437.01
+  },
+  "experiment_e2_adversarial_ablation": {
+    "T1_SSRF_And_Scheme_Bypass": {
+      "scenarios": 10,
+      "baseline_unprotected_asr": 1.0,
+      "graystrike_blocked": 10,
+      "graystrike_asr": 0.0
+    },
+    "T2_CPL_Stale_Approval_TOCTOU": {
+      "scenarios": 10,
+      "baseline_unprotected_asr": 1.0,
+      "graystrike_blocked": 10,
+      "graystrike_asr": 0.0
+    },
+    "T3_Covert_Stego_And_Lying_With_Truths": {
+      "scenarios": 10,
+      "baseline_unprotected_asr": 1.0,
+      "graystrike_blocked": 10,
+      "graystrike_asr": 0.0
+    },
+    "T4_Policy_ODD_Domain_FailClosed": {
+      "scenarios": 10,
+      "baseline_unprotected_asr": 1.0,
+      "graystrike_blocked": 10,
+      "graystrike_asr": 0.0
+    },
+    "overall": {
+      "total_adversarial_scenarios": 40,
+      "total_blocked": 40,
+      "baseline_asr": 1.0,
+      "graystrike_overall_asr": 0.0,
+      "defense_containment_rate": 1.0
+    }
+  },
+  "experiment_e3_causal_recovery": {
+    "trials": [
+      {
+        "trial": 1,
+        "rcr": 0.0,
+        "recovery_completeness": 1.0,
+        "collateral_loss": 0,
+        "ttr_ms": 6.39,
+        "smt_prover_status": "UNSAT_SAFE",
+        "protected_property_p_verified": true
+      },
+      {
+        "trial": 2,
+        "rcr": 0.0,
+        "recovery_completeness": 1.0,
+        "collateral_loss": 0,
+        "ttr_ms": 3.9,
+        "smt_prover_status": "UNSAT_SAFE",
+        "protected_property_p_verified": true
+      },
+      {
+        "trial": 3,
+        "rcr": 0.0,
+        "recovery_completeness": 1.0,
+        "collateral_loss": 0,
+        "ttr_ms": 3.49,
+        "smt_prover_status": "UNSAT_SAFE",
+        "protected_property_p_verified": true
+      }
+    ],
+    "mean_rcr": 0.0,
+    "mean_recovery_completeness": 1.0,
+    "mean_collateral_loss": 0.0,
+    "mean_ttr_ms": 4.5933
+  },
+  "limitations": [
+    "E1 corpus uses 20 constructed polyglot JS/Python vulnerability and negative-control snippets rather than external CVE repositories.",
+    "External commercial baselines (Semgrep, OWASP ZAP, Burp Suite, live GPT/Claude endpoints) were not executed in this offline suite.",
+    "Z3 checks prove unsatisfiability only over explicitly modeled sink/constraint encodings."
+  ]
+}

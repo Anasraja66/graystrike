@@ -83,8 +83,27 @@ class RealURLScanner:
                     headers={**base_headers, "Origin": self.UNTRUSTED_CORS_ORIGIN},
                 )
                 cors_probe_headers = {k.lower(): v for k, v in cors_resp.headers.items()}
-            except httpx.HTTPError:
+            except Exception:
                 cors_probe_headers = {k.lower(): v for k, v in response.headers.items()}
+
+            # Passive sensitive artifact checks (/.env and /.git/HEAD) strictly on verified origin
+            exposed_artifacts: List[Dict[str, Any]] = []
+            origin_root = f"{urllib.parse.urlparse(current_url).scheme}://{urllib.parse.urlparse(current_url).netloc}"
+            for probe_path, artifact_kind in (("/.env", "ENV_FILE"), ("/.git/HEAD", "GIT_HEAD")):
+                try:
+                    probe_url = f"{origin_root}{probe_path}"
+                    SSRFGuard.validate_url(probe_url, resolve_dns=False)
+                    probe_resp = client.get(probe_url, headers=base_headers)
+                    if probe_resp.status_code == 200:
+                        body_preview = (probe_resp.text or "").strip()
+                        if artifact_kind == "ENV_FILE" and "<html" not in body_preview.lower() and re.search(
+                            r"^[A-Z0-9_]{3,}=[^\r\n]+", body_preview, re.MULTILINE
+                        ):
+                            exposed_artifacts.append({"path": probe_path, "cwe": "CWE-200", "evidence": "200 OK with dotenv KEY=VALUE entries"})
+                        elif artifact_kind == "GIT_HEAD" and body_preview.startswith("ref: refs/"):
+                            exposed_artifacts.append({"path": probe_path, "cwe": "CWE-538", "evidence": "200 OK exposing 'ref: refs/' git HEAD metadata"})
+                except Exception:
+                    break
 
         resp_headers = {k.lower(): v for k, v in response.headers.items()}
         final_parsed = urllib.parse.urlparse(current_url)
@@ -98,6 +117,7 @@ class RealURLScanner:
             resp_headers=resp_headers,
             raw_set_cookies=response.headers.get_list("set-cookie"),
             cors_headers=cors_probe_headers,
+            exposed_artifacts=exposed_artifacts,
         )
 
         return {
@@ -155,6 +175,7 @@ class RealURLScanner:
         resp_headers: Dict[str, str],
         raw_set_cookies: List[str],
         cors_headers: Dict[str, str],
+        exposed_artifacts: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Derives strictly evidence-backed findings from observed HTTP responses."""
         findings: List[Dict[str, Any]] = []
@@ -308,6 +329,49 @@ class RealURLScanner:
                     "observed_header": f"Server: {server_hdr or '<unset>'}; X-Powered-By: {x_powered or '<unset>'}",
                 },
                 "recommended_fix": "app.disable('x-powered-by');",
+            })
+
+        # 7. Missing or Weak Content-Security-Policy (CWE-693)
+        if not csp or "'unsafe-eval'" in csp.lower() or "'unsafe-inline'" in csp.lower():
+            csp_issue = "Missing Content-Security-Policy (CSP) Header" if not csp else "Weak Content-Security-Policy Allowing unsafe-inline / unsafe-eval"
+            findings.append({
+                "cwe": "CWE-693",
+                "title": csp_issue,
+                "severity": "MEDIUM",
+                "cvss": 5.3,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    "Inspect 'Content-Security-Policy' response header",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": f"Content-Security-Policy: {csp or '<MISSING>'}",
+                },
+                "recommended_fix": "res.setHeader('Content-Security-Policy', \"default-src 'self'; object-src 'none'; base-uri 'self'\");",
+            })
+
+        # 8. Publicly Exposed Environment or Git Repository Artifacts
+        for item in exposed_artifacts or []:
+            findings.append({
+                "cwe": item["cwe"],
+                "title": f"Publicly Accessible Sensitive Artifact ({item['path']})",
+                "severity": "CRITICAL" if item["cwe"] == "CWE-200" else "HIGH",
+                "cvss": 9.1 if item["cwe"] == "CWE-200" else 7.5,
+                "location": f"{urllib.parse.urlparse(current_url).scheme}://{urllib.parse.urlparse(current_url).netloc}{item['path']}",
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send passive GET request to {item['path']}",
+                    item["evidence"],
+                ],
+                "evidence": {
+                    "request": f"GET {item['path']} HTTP/1.1",
+                    "response_status": 200,
+                    "observed_header": item["evidence"],
+                },
+                "recommended_fix": "Block access to hidden dotfiles (/.env, /.git) at reverse-proxy / web-server edge.",
             })
 
         return findings

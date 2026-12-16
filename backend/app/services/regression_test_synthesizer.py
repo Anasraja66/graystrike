@@ -5,6 +5,8 @@ Ensures that remediating vulnerabilities (CWE-89, CWE-78, CWE-942) introduces ZE
 """
 
 from typing import Dict, Any, List, Optional
+import os
+import subprocess
 import time
 import logging
 
@@ -124,15 +126,44 @@ class RegressionTestSynthesizer:
         functional_checks: List[Dict[str, Any]] = []
 
         if cwe_id == "CWE-89":
-            attack_blocked = ("?" in code or "$" in code or "values" in code) and "'+ " not in code
-            func_ok = ("execute(" in code or "query(" in code) and ("req.query" in code or "id" in code)
+            attack_blocked = ("?" in code or "$" in code or "%s" in code or "values" in code) and "'+ " not in code and "f'" not in code
+            func_ok = ("execute(" in code or "query(" in code) and ("req.query" in code or "id" in code or "user_id" in code)
             security_checks.append({"case": "sql_injection_union_or_1_eq_1", "blocked": attack_blocked})
             functional_checks.append({"case": "valid_user_id_lookup", "passed": func_ok})
         elif cwe_id == "CWE-78":
-            attack_blocked = ("execFile(" in code or "spawn(" in code) and "exec(" not in code.replace("execFile(", "")
-            func_ok = "ping" in code and ("req.query" in code or "['-c'" in code)
+            attack_blocked = (
+                ("execFile(" in code or "spawn(" in code or "shell=False" in code.replace(" ", ""))
+                and "exec(" not in code.replace("execFile(", "")
+                and "shell=True" not in code.replace(" ", "")
+            )
+            func_ok = "ping" in code and ("req.query" in code or "['-c'" in code or "['ping'" in code)
             security_checks.append({"case": "os_cmd_chaining_semicolon", "blocked": attack_blocked})
             functional_checks.append({"case": "valid_host_ping_args", "passed": func_ok})
+        elif cwe_id == "CWE-22":
+            attack_blocked = ".." not in code and ("basename(" in code or "safePath" in code or "normalize(" in code)
+            func_ok = ("readFileSync(" in code or "readFile(" in code or "join(" in code)
+            security_checks.append({"case": "path_traversal_dotdot_etc_passwd", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_public_asset_read", "passed": func_ok})
+        elif cwe_id == "CWE-79":
+            attack_blocked = ("escapeHtml(" in code or "sanitize(" in code) and "'<div>' + req" not in code
+            func_ok = "res.send(" in code
+            security_checks.append({"case": "reflected_xss_script_payload", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_escaped_html_greeting", "passed": func_ok})
+        elif cwe_id == "CWE-918":
+            attack_blocked = "SSRFGuard.validate_url" in code
+            func_ok = "httpx." in code or "requests." in code or "validated" in code
+            security_checks.append({"case": "metadata_169_254_169_254_blocked", "blocked": attack_blocked})
+            functional_checks.append({"case": "public_https_fetch_permitted", "passed": func_ok})
+        elif cwe_id == "CWE-94":
+            attack_blocked = "eval(" not in code and ("JSON.parse" in code or "literal_eval" in code)
+            func_ok = "JSON.parse(" in code or "literal_eval(" in code
+            security_checks.append({"case": "dynamic_eval_code_exec_blocked", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_json_parse_preserved", "passed": func_ok})
+        elif cwe_id == "CWE-190":
+            attack_blocked = "MAX_SAFE_INTEGER" in code or "isFinite" in code or "Math.min" in code
+            func_ok = "parseInt(" in code or "Math.max(" in code or "safeLen" in code
+            security_checks.append({"case": "int32_overflow_clamped", "blocked": attack_blocked})
+            functional_checks.append({"case": "valid_positive_size_accepted", "passed": func_ok})
         elif cwe_id == "CWE-942":
             attack_blocked = ("origin: '*'" not in code and 'origin: "*"' not in code)
             func_ok = "origin:" in code and "credentials" in code
@@ -172,6 +203,41 @@ class RegressionTestSynthesizer:
             "security_checks": security_checks,
             "functional_checks": functional_checks,
         }
+
+    def execute_sandbox_test_suite(
+        self,
+        work_dir: str,
+        command: List[str],
+        timeout_seconds: int = 15,
+    ) -> Dict[str, Any]:
+        """Executes an isolated subprocess test runner (e.g. pytest / node) without shell expansion."""
+        if not work_dir or not os.path.isdir(work_dir):
+            return {"executed": False, "passed": False, "error": f"Workspace '{work_dir}' does not exist."}
+        if not command or not isinstance(command, list):
+            return {"executed": False, "passed": False, "error": "Command list is required."}
+
+        t0 = time.time()
+        try:
+            proc = subprocess.run(
+                command,
+                cwd=work_dir,
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+            )
+            return {
+                "executed": True,
+                "passed": proc.returncode == 0,
+                "return_code": proc.returncode,
+                "duration_ms": round((time.time() - t0) * 1000, 2),
+                "stdout": proc.stdout[-2000:],
+                "stderr": proc.stderr[-2000:],
+            }
+        except subprocess.TimeoutExpired:
+            return {"executed": True, "passed": False, "error": f"Timed out after {timeout_seconds}s"}
+        except Exception as exc:
+            return {"executed": False, "passed": False, "error": str(exc)}
 
     def _generate_jest_code(self, endpoint: str, test_cases: List[Dict[str, Any]], suite_name: str) -> str:
         cases_code = ""

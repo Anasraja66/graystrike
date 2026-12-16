@@ -340,3 +340,199 @@ def test_authenticated_scan_does_not_forward_creds_cross_origin():
     assert res["http_telemetry"]["authenticated_scan"] is True
     assert len(res["dependency_findings"]) == 1
     assert res["dependency_findings"][0]["package"] == "minimist"
+
+
+def test_persistence_store_survives_reinstantiation(tmp_path):
+    from backend.app.services.persistence_store import PersistenceStore
+
+    db_file = tmp_path / "restart_check.db"
+    db_url = f"sqlite:///{db_file}"
+
+    store_1 = PersistenceStore(db_url=db_url)
+    store_1.mark_domain_verified("persist.example.com", "DNS_TXT", "graystrike-verify=abc123", 1000.0, 9999999999.0)
+    store_1.save_audit(
+        {
+            "audit_id": "aud_persist_01",
+            "timestamp": 12345.0,
+            "scan_mode": "SANDBOX_DEMO_SIMULATION",
+            "target_domain": "persist.example.com",
+            "status": "AUDIT_COMPLETE_REMEDIATED",
+            "findings_count": 2,
+            "z3_verdicts": [],
+            "agent_audit_log": [],
+            "human_approval_gate": {"status": "AWAITING_HUMAN_APPROVAL"},
+        },
+        owner_org_id="org_alpha",
+    )
+    store_1.save_shield({
+        "domain": "persist.example.com",
+        "shield_id": "shd_persist",
+        "provider": "cloudflare",
+        "remote_deployed": False,
+        "activated_at": 12345.0,
+    })
+
+    # Re-instantiate fresh PersistenceStore instance (simulating API server restart)
+    store_2 = PersistenceStore(db_url=db_url)
+    dom = store_2.get_domain("persist.example.com")
+    assert dom is not None and dom["is_verified"] is True
+    audits = store_2.get_recent_audits(owner_org_id="org_alpha")
+    assert len(audits) == 1 and audits[0]["audit_id"] == "aud_persist_01"
+    shield = store_2.get_shield("persist.example.com")
+    assert shield is not None and shield["shield_id"] == "shd_persist"
+
+
+def test_audit_logs_and_decision_require_jwt_and_enforce_tenant_rbac():
+    from datetime import datetime, timedelta, timezone
+    from jose import jwt
+    from backend.app.core.config import settings
+
+    audit_telemetry_store.reset()
+    test_app = FastAPI()
+    test_app.include_router(audit_api.router, prefix="/api/v1")
+    client = TestClient(test_app)
+
+    def make_token(sub: str, org_id: str, email: str, role: str) -> str:
+        exp = datetime.now(timezone.utc) + timedelta(minutes=30)
+        return jwt.encode(
+            {"sub": sub, "org_id": org_id, "email": email, "role": role, "type": "access", "exp": exp},
+            settings.SECRET_KEY,
+            algorithm=settings.ALGORITHM,
+        )
+
+    # 1. Unauthenticated /logs is blocked (401)
+    assert client.get("/api/v1/audit/logs").status_code == 401
+
+    tok_alpha_owner = make_token("u_alpha", "org_alpha", "lead@alpha.example", "owner")
+    tok_alpha_viewer = make_token("u_view", "org_alpha", "viewer@alpha.example", "viewer")
+    tok_beta_owner = make_token("u_beta", "org_beta", "admin@beta.example", "owner")
+
+    # 2. Authenticated Org Alpha runs sandbox audit
+    run_resp = client.post(
+        "/api/v1/audit/run-url-audit",
+        headers={"Authorization": f"Bearer {tok_alpha_owner}"},
+        json={"target_url": "https://alpha-app.example.com", "scan_mode": "demo"},
+    )
+    assert run_resp.status_code == 200
+    audit_id = run_resp.json()["audit_id"]
+
+    # 3. Org Alpha sees its audit; Org Beta cannot see Org Alpha's audit
+    alpha_logs = client.get("/api/v1/audit/logs", headers={"Authorization": f"Bearer {tok_alpha_owner}"})
+    assert alpha_logs.status_code == 200
+    assert any(item["audit_id"] == audit_id for item in alpha_logs.json()["logs"])
+
+    beta_logs = client.get("/api/v1/audit/logs", headers={"Authorization": f"Bearer {tok_beta_owner}"})
+    assert beta_logs.status_code == 200
+    assert all(item["audit_id"] != audit_id for item in beta_logs.json()["logs"])
+
+    # 4. Viewer role cannot approve/rollback (403); Org Beta cannot mutate Org Alpha audit (403)
+    viewer_dec = client.post(
+        f"/api/v1/audit/{audit_id}/decision",
+        headers={"Authorization": f"Bearer {tok_alpha_viewer}"},
+        json={"decision": "approve"},
+    )
+    assert viewer_dec.status_code == 403
+
+    beta_dec = client.post(
+        f"/api/v1/audit/{audit_id}/decision",
+        headers={"Authorization": f"Bearer {tok_beta_owner}"},
+        json={"decision": "approve"},
+    )
+    assert beta_dec.status_code == 403
+
+    # 5. Org Alpha Owner succeeds and reviewer is forced to verified email claim
+    owner_dec = client.post(
+        f"/api/v1/audit/{audit_id}/decision",
+        headers={"Authorization": f"Bearer {tok_alpha_owner}"},
+        json={"decision": "approve", "reviewer": "spoofed_attacker"},
+    )
+    assert owner_dec.status_code == 200
+    assert owner_dec.json()["human_approval_gate"]["reviewer"] == "lead@alpha.example"
+
+
+def test_cloudflare_live_push_and_rollback():
+    fake_put_ok = MagicMock(spec=httpx.Response)
+    fake_put_ok.status_code = 200
+    fake_put_ok.headers = httpx.Headers([("content-type", "application/json")])
+    fake_put_ok.json.return_value = {"success": True, "result": {"id": "rs_live_999"}}
+
+    with patch("backend.app.services.cloud_waf_shield_service.httpx.Client") as mock_http:
+        mock_client = mock_http.return_value.__enter__.return_value
+        mock_client.put.return_value = fake_put_ok
+
+        res = cloud_waf_shield_service.activate_shield(
+            target_url_or_domain="https://cf-protected.example.com",
+            cwe_ids=["CWE-89", "CWE-942"],
+            provider="cloudflare",
+            cloudflare_api_token="cf_test_token_123",
+            cloudflare_zone_id="zone_abc_99",
+        )
+        assert res["remote_deployed"] is True
+        assert res["deployment_mode"] == "CLOUDFLARE_API_LIVE_PUSH"
+        assert res["remote_ruleset_id"] == "rs_live_999"
+
+        deact = cloud_waf_shield_service.deactivate_shield(
+            "https://cf-protected.example.com",
+            cloudflare_api_token="cf_test_token_123",
+            cloudflare_zone_id="zone_abc_99",
+        )
+        assert deact["remote_cleared"] is True
+
+
+def test_scanner_csp_exposed_artifacts_and_polyglot_python_cegis(tmp_path):
+    from backend.app.services.real_url_scanner import RealURLScanner
+    from backend.app.services.regression_test_synthesizer import RegressionTestSynthesizer
+
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    main_resp = MagicMock(spec=httpx.Response)
+    main_resp.is_redirect = False
+    main_resp.status_code = 200
+    main_resp.headers = httpx.Headers([])
+    main_resp.text = "<html></html>"
+
+    cors_resp = MagicMock(spec=httpx.Response)
+    cors_resp.status_code = 200
+    cors_resp.headers = httpx.Headers([])
+
+    env_resp = MagicMock(spec=httpx.Response)
+    env_resp.status_code = 200
+    env_resp.text = "OPENAI_API_KEY=sk-live-secret\nDB_PASS=12345"
+
+    git_resp = MagicMock(spec=httpx.Response)
+    git_resp.status_code = 200
+    git_resp.text = "ref: refs/heads/main\n"
+
+    scanner = RealURLScanner()
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client_cls:
+            mock_client_cls.return_value.__enter__.return_value.get.side_effect = [
+                main_resp, cors_resp, env_resp, git_resp
+            ]
+            scan_out = scanner.scan_target("https://probe-check.example.com")
+
+    cwes = {f["cwe"] for f in scan_out["findings"]}
+    assert "CWE-693" in cwes
+    assert "CWE-200" in cwes
+    assert "CWE-538" in cwes
+
+    # Python SQLi + subprocess + SSRF repair via CEGIS + Z3
+    py_vuln = (
+        'cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")\n'
+        'subprocess.run(f"ping -c 4 {host}", shell=True)\n'
+        'resp = httpx.get(target_url)\n'
+    )
+    cegis = CEGISRepairEngine()
+    py_fix = cegis.run_cegis_repair(py_vuln)
+    assert py_fix["smt_verified"] is True
+    assert py_fix["faults_detected"] == 3
+    assert "shell=False" in py_fix["repaired_code"]
+    assert "SSRFGuard.validate_url" in py_fix["repaired_code"]
+
+    # Subprocess isolated regression runner check
+    test_script = tmp_path / "check_fix.py"
+    test_script.write_text("assert 1 + 1 == 2\n", encoding="utf-8")
+    synth = RegressionTestSynthesizer()
+    import sys
+    sub_res = synth.execute_sandbox_test_suite(str(tmp_path), [sys.executable, str(test_script)])
+    assert sub_res["executed"] is True
+    assert sub_res["passed"] is True

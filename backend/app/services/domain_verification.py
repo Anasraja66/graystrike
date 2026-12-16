@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import dns.resolver
 import httpx
 
+from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError, SSRFGuard
 
 
@@ -111,14 +112,27 @@ class DomainVerificationService:
             if existing and existing.expires_at > now:
                 challenge = existing
             else:
-                token = f"graystrike-verify={secrets.token_hex(16)}"
-                challenge = DomainChallenge(
-                    domain=domain,
-                    normalized_url=info["normalized_url"],
-                    token=token,
-                    created_at=now,
-                    expires_at=now + self.CHALLENGE_TTL_SECONDS,
-                )
+                persisted = persistence_store.get_domain(domain)
+                if persisted and persisted.get("challenge_expires_at") and persisted["challenge_expires_at"] > now:
+                    challenge = DomainChallenge(
+                        domain=domain,
+                        normalized_url=info["normalized_url"],
+                        token=persisted["token"],
+                        created_at=now,
+                        expires_at=persisted["challenge_expires_at"],
+                    )
+                else:
+                    token = f"graystrike-verify={secrets.token_hex(16)}"
+                    challenge = DomainChallenge(
+                        domain=domain,
+                        normalized_url=info["normalized_url"],
+                        token=token,
+                        created_at=now,
+                        expires_at=now + self.CHALLENGE_TTL_SECONDS,
+                    )
+                    persistence_store.save_domain_challenge(
+                        domain, info["normalized_url"], token, challenge.expires_at
+                    )
                 self._challenges[domain] = challenge
 
         return self._build_challenge_payload(challenge, info["scheme"], info["netloc"])
@@ -166,6 +180,17 @@ class DomainVerificationService:
 
         with self._lock:
             verified_rec = self._verified.get(domain)
+            if not verified_rec:
+                persisted = persistence_store.get_domain(domain)
+                if persisted and persisted.get("is_verified") and (persisted.get("verified_expires_at") or 0) > now:
+                    verified_rec = VerifiedDomainRecord(
+                        domain=domain,
+                        method=persisted.get("method") or "PERSISTED",
+                        token=persisted.get("token") or "",
+                        verified_at=float(persisted.get("verified_at") or now),
+                        expires_at=float(persisted["verified_expires_at"]),
+                    )
+                    self._verified[domain] = verified_rec
             if verified_rec and verified_rec.expires_at > now:
                 return {
                     "status": "VERIFIED",
@@ -176,6 +201,17 @@ class DomainVerificationService:
                     "expires_at": verified_rec.expires_at,
                 }
             challenge = self._challenges.get(domain)
+            if not challenge:
+                persisted = persistence_store.get_domain(domain)
+                if persisted and persisted.get("challenge_expires_at") and persisted["challenge_expires_at"] > now:
+                    challenge = DomainChallenge(
+                        domain=domain,
+                        normalized_url=persisted["normalized_url"],
+                        token=persisted["token"],
+                        created_at=now,
+                        expires_at=float(persisted["challenge_expires_at"]),
+                    )
+                    self._challenges[domain] = challenge
 
         if not challenge or challenge.expires_at <= now:
             payload = self.issue_challenge(target_url_or_domain)
@@ -208,6 +244,13 @@ class DomainVerificationService:
             with self._lock:
                 self._verified[domain] = record
                 self._challenges.pop(domain, None)
+            persistence_store.mark_domain_verified(
+                domain=domain,
+                method=method,
+                token=challenge.token,
+                verified_at=record.verified_at,
+                expires_at=record.expires_at,
+            )
             return {
                 "status": "VERIFIED",
                 "verified": True,
@@ -233,10 +276,22 @@ class DomainVerificationService:
         now = time.time()
         with self._lock:
             record = self._verified.get(domain)
+            if not record:
+                persisted = persistence_store.get_domain(domain)
+                if persisted and persisted.get("is_verified") and (persisted.get("verified_expires_at") or 0) > now:
+                    record = VerifiedDomainRecord(
+                        domain=domain,
+                        method=persisted.get("method") or "PERSISTED",
+                        token=persisted.get("token") or "",
+                        verified_at=float(persisted.get("verified_at") or now),
+                        expires_at=float(persisted["verified_expires_at"]),
+                    )
+                    self._verified[domain] = record
             if record and record.expires_at > now:
                 return True
             if record and record.expires_at <= now:
                 self._verified.pop(domain, None)
+                persistence_store.clear_domain(domain)
         return False
 
     def get_verification_status(self, target_url_or_domain: str) -> Optional[Dict[str, Any]]:
@@ -248,6 +303,17 @@ class DomainVerificationService:
         now = time.time()
         with self._lock:
             record = self._verified.get(domain)
+            if not record:
+                persisted = persistence_store.get_domain(domain)
+                if persisted and persisted.get("is_verified") and (persisted.get("verified_expires_at") or 0) > now:
+                    record = VerifiedDomainRecord(
+                        domain=domain,
+                        method=persisted.get("method") or "PERSISTED",
+                        token=persisted.get("token") or "",
+                        verified_at=float(persisted.get("verified_at") or now),
+                        expires_at=float(persisted["verified_expires_at"]),
+                    )
+                    self._verified[domain] = record
             if record and record.expires_at > now:
                 return {
                     "verified": True,
@@ -270,6 +336,7 @@ class DomainVerificationService:
         with self._lock:
             self._challenges.clear()
             self._verified.clear()
+        persistence_store.clear_all_domains()
 
 
 domain_verification_service = DomainVerificationService()

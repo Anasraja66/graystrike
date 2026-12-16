@@ -121,7 +121,12 @@ async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
     await db.commit()
 
     # Generate tokens
-    access_token = create_access_token({"sub": user.id, "org_id": org.id})
+    access_token = create_access_token({
+        "sub": user.id,
+        "org_id": org.id,
+        "email": user.email,
+        "role": UserRole.OWNER.value,
+    })
     refresh_token = create_refresh_token({"sub": user.id})
 
     return TokenResponse(
@@ -166,7 +171,12 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSessi
     org_name = row.Organization.name if row else None
     role = row.OrganizationMember.role if row else None
 
-    access_token = create_access_token({"sub": user.id, "org_id": str(org_id) if org_id else None})
+    access_token = create_access_token({
+        "sub": user.id,
+        "org_id": str(org_id) if org_id else None,
+        "email": user.email,
+        "role": role.value if hasattr(role, "value") else (str(role) if role else "owner"),
+    })
     refresh_token = create_refresh_token({"sub": user.id})
 
     return TokenResponse(
