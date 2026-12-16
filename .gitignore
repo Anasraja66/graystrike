@@ -5,8 +5,11 @@ venv/
 env/
 ENV/
 
-# Next.js build output
+# Next.js / TanStack / Cloudflare build output
 .next/
+.output/
+.wrangler/
+.nitro/
 out/
 build/
 dist/

@@ -32,16 +32,19 @@ pip install -r requirements.txt
 cp ../.env.example .env
 
 # Run FastAPI Server
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+cd backend
+PYTHONPATH=.. uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-### 2. Frontend Setup
+### 2. Primary Web UI & Audit Console Setup (`web/`)
 ```bash
-cd ../frontend
-npm install
-npm run dev
+cd ../web
+pnpm install
+pnpm run dev --port 5174
 ```
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:5174](http://localhost:5174) (Audit Console at `/audit-console`).
+
+*(Legacy Next.js dashboard remains in `frontend/` for `docker-compose.yml` port `3000` compatibility.)*
 
 ---
 
@@ -49,15 +52,14 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ```
 graystrike/
-├── frontend/          # Next.js 14 App Router, Tailwind CSS, Lucide Icons
-├── backend/           # FastAPI, SQLAlchemy Async, SQLite / PostgreSQL
-│   ├── app/api/       # REST endpoints (Scans, Findings, EASM, Attack Paths, CI/CD)
+├── web/               # Primary TanStack Start / Vite Landing UI & JWT Audit Console
+├── backend/           # FastAPI, Z3 SMT, CEGIS, CPL, Persistence, Auth/RBAC
+│   ├── app/api/       # REST endpoints (/api/v1/audit, /api/v1/auth, /api/v1/github)
 │   ├── app/models/    # Relational Database Models
-│   └── app/services/  # Core Engines (Attack Path, Scope, EASM, Compliance, QA Gen)
+│   └── app/services/  # Core Engines (SSRFGuard, DomainVerification, CEGIS, StateRecovery)
+├── benchmark/         # Reproducible evaluation & adversarial ablation suite (`run_paper_experiments.py`)
+├── frontend/          # Legacy Next.js 14 Dashboard (docker-compose)
 ├── ai_engine/         # Multi-Agent Offensive Pipeline
-│   ├── agents/        # 41 Specialized Micro-Agents (Core, Framework, RedTeam, AI-App)
-│   ├── orchestrator/  # LangGraph Workflow & State Management
-│   └── verification/  # Headless Chromium & Playwright Evidence Engine
 └── docker/            # Production Container Configs
 ```
 
