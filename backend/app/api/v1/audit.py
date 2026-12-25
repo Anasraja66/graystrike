@@ -1,4 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Security
+import hashlib
+import html
+import json
+import re
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
@@ -14,6 +19,11 @@ from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
+
+try:
+    from backend.app.services.report_generator import ReportGenerator
+except ImportError:  # pragma: no cover - fallback when cwd is backend/
+    from app.services.report_generator import ReportGenerator
 
 try:
     from backend.app.core.config import settings
@@ -92,6 +102,16 @@ class CloudShieldRequest(BaseModel):
 class DependencyScanRequest(BaseModel):
     package_json_content: Optional[str] = None
     requirements_txt_content: Optional[str] = None
+
+
+class CyberEssentialsPackRequest(BaseModel):
+    target_domain: str = Field(..., min_length=1, description="Target domain for Cyber Essentials evidence pack")
+    security_score: int = Field(85, ge=0, le=100, description="Traffic-light posture score (0-100)")
+    risk_band: str = Field("SOME_RISKS_FOUND", description="PROTECTED, SOME_RISKS_FOUND, or HIGH_EXPOSURE")
+    domain_verified: bool = Field(False, description="Whether DNS or HTTP domain ownership is verified")
+    shield_active: bool = Field(False, description="Whether 1-Click Cloud WAF Shield is active")
+    findings: List[Dict[str, Any]] = Field(default_factory=list, description="Audit findings to summarize")
+    format: Literal["pdf", "json"] = Field("pdf", description="Downloadable evidence format: pdf or json")
 
 
 @router.post("/run-url-audit")
@@ -191,6 +211,95 @@ async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
     if request.requirements_txt_content:
         results["pypi"] = dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content)
     return results
+
+
+@router.post("/cyber-essentials-pack")
+async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest) -> Response:
+    """
+    Generates a downloadable plain-English UK Cyber Essentials Evidence Pack in PDF or JSON format
+    without overclaiming formal accreditation.
+    """
+    domain_clean = request.target_domain.strip()
+    if not domain_clean:
+        raise HTTPException(status_code=400, detail="target_domain cannot be empty")
+
+    generated_at = datetime.now(timezone.utc).isoformat()
+    safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", domain_clean).strip("._-") or "website"
+
+    receipt_payload = {
+        "report_type": "UK_CYBER_ESSENTIALS_EVIDENCE_PACK",
+        "target_domain": domain_clean,
+        "generated_at_utc": generated_at,
+        "security_score": request.security_score,
+        "risk_band": request.risk_band,
+        "domain_ownership_verified": request.domain_verified,
+        "cloud_edge_shield_active": request.shield_active,
+        "uk_cyber_essentials_controls": {
+            "boundary_firewalls_gateways": "Protected" if request.shield_active else "Baseline Checked",
+            "secure_configuration": "Reviewed" if request.findings else "Good Posture",
+            "access_and_change_control": "Human Gate Active",
+            "malware_and_script_defense": "Checked Safely",
+        },
+        "findings_summary": [
+            {
+                "plain_title": (f.get("business_summary") or {}).get("plain_title") or f.get("title") or "Security check item",
+                "business_impact": (f.get("business_summary") or {}).get("business_impact") or "Configuration review recommended.",
+                "quick_action": (f.get("business_summary") or {}).get("quick_action") or ("Protection checked & safe" if f.get("smt_verified") else "Can be protected in 1 click"),
+                "severity": str(f.get("severity", "MEDIUM")).upper(),
+            }
+            for f in request.findings[:25]
+        ],
+        "certification_disclaimer": (
+            "This evidence pack summarizes automated technical checks performed by GrayStrike to support "
+            "UK Cyber Essentials preparation. Formal certification requires assessment by an accredited Certification Body."
+        ),
+    }
+    receipt_hash = hashlib.sha256(
+        json.dumps(receipt_payload, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+    receipt_payload["receipt_sha256"] = receipt_hash
+
+    if request.format == "json":
+        return Response(
+            content=json.dumps(receipt_payload, indent=2),
+            media_type="application/json",
+            headers={
+                "Content-Disposition": f'attachment; filename="graystrike-cyber-essentials-{safe_slug}.json"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    sanitized_findings: List[Dict[str, Any]] = []
+    for item in request.findings:
+        biz = item.get("business_summary") or {}
+        sanitized_findings.append({
+            **item,
+            "title": html.escape(str(item.get("title", "Website Security Check"))),
+            "severity": html.escape(str(item.get("severity", "MEDIUM")).upper()),
+            "business_summary": {
+                "plain_title": html.escape(str(biz.get("plain_title") or item.get("title") or "Website Security Check")),
+                "business_impact": html.escape(str(biz.get("business_impact") or "")),
+                "quick_action": html.escape(str(biz.get("quick_action") or ("Protection checked & safe" if item.get("smt_verified") else "Can be protected in 1 click"))),
+            },
+        })
+
+    pdf_bytes = ReportGenerator.generate_cyber_essentials_pdf(
+        target_domain=html.escape(domain_clean),
+        security_score=request.security_score,
+        risk_band=html.escape(request.risk_band),
+        domain_verified=request.domain_verified,
+        findings=sanitized_findings,
+        shield_active=request.shield_active,
+        receipt_hash=receipt_hash,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="graystrike-cyber-essentials-{safe_slug}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/logs")

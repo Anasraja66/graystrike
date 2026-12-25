@@ -536,3 +536,57 @@ def test_scanner_csp_exposed_artifacts_and_polyglot_python_cegis(tmp_path):
     sub_res = synth.execute_sandbox_test_suite(str(tmp_path), [sys.executable, str(test_script)])
     assert sub_res["executed"] is True
     assert sub_res["passed"] is True
+
+
+def test_business_security_score_and_cyber_essentials_pack_api():
+    domain_verification_service.reset()
+    service = UnifiedAuditService()
+    demo_res = service.run_url_security_audit(
+        AuditRequest(target_url="https://example-business.co.uk", scan_mode="demo")
+    )
+    assert isinstance(demo_res.get("security_score"), int)
+    assert 0 <= demo_res["security_score"] <= 100
+    assert demo_res.get("risk_band") in {"PROTECTED", "SOME_RISKS_FOUND", "HIGH_EXPOSURE"}
+    assert len(demo_res["findings"]) >= 1
+    first_biz = demo_res["findings"][0].get("business_summary")
+    assert first_biz and first_biz.get("plain_title") and first_biz.get("business_impact")
+
+    test_app = FastAPI()
+    test_app.include_router(audit_api.router, prefix="/api/v1")
+    client = TestClient(test_app)
+
+    pdf_resp = client.post(
+        "/api/v1/audit/cyber-essentials-pack",
+        json={
+            "target_domain": demo_res["target_domain"],
+            "security_score": demo_res["security_score"],
+            "risk_band": demo_res["risk_band"],
+            "domain_verified": False,
+            "shield_active": False,
+            "findings": demo_res["findings"],
+            "format": "pdf",
+        },
+    )
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.headers["content-type"].startswith("application/pdf")
+    assert "attachment" in pdf_resp.headers["content-disposition"]
+    assert pdf_resp.content.startswith(b"%PDF")
+
+    json_resp = client.post(
+        "/api/v1/audit/cyber-essentials-pack",
+        json={
+            "target_domain": demo_res["target_domain"],
+            "security_score": demo_res["security_score"],
+            "risk_band": demo_res["risk_band"],
+            "domain_verified": True,
+            "shield_active": True,
+            "findings": demo_res["findings"],
+            "format": "json",
+        },
+    )
+    assert json_resp.status_code == 200
+    payload = json_resp.json()
+    assert payload["report_type"] == "UK_CYBER_ESSENTIALS_EVIDENCE_PACK"
+    assert len(payload["receipt_sha256"]) == 64
+    assert "certification_disclaimer" in payload
+    assert payload["uk_cyber_essentials_controls"]["boundary_firewalls_gateways"] == "Protected"

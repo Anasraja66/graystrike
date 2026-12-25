@@ -244,6 +244,7 @@ class UnifiedAuditService:
                 "unified_diff": unified_diff,
                 "smt_verified": smt_ok,
                 "z3_verdict": z3_verdict,
+                "business_summary": self._plain_english_summary(finding["cwe"], finding["title"], smt_ok),
                 "regression_verification": self.regression_synthesizer.execute_regression_verification(
                     finding["cwe"], repaired_code or ""
                 ),
@@ -364,11 +365,15 @@ class UnifiedAuditService:
             "rollback_command": f"git branch -D {pr_branch}",
         }
 
+        security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
+
         response_payload = {
             "status": "AUDIT_COMPLETE_REMEDIATED" if ok_f else "AUDIT_COMPLETE_WITH_UNVERIFIED_ITEMS",
             "scan_mode": scan_mode_label,
             "target_url": url,
             "target_domain": domain,
+            "security_score": security_score,
+            "risk_band": risk_band,
             "domain_verification": domain_verif_status,
             "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
             "audit_duration_seconds": elapsed_sec,
@@ -404,6 +409,74 @@ class UnifiedAuditService:
             owner_user_id=owner_user_id,
         )
         return response_payload
+
+    @staticmethod
+    def _compute_security_score(
+        findings: List[Dict[str, Any]],
+        dependency_findings: List[Dict[str, Any]],
+    ) -> tuple[int, str]:
+        weights = {"CRITICAL": 24, "HIGH": 15, "MEDIUM": 8, "LOW": 3}
+        penalty = sum(weights.get(str(f.get("severity", "MEDIUM")).upper(), 6) for f in findings)
+        penalty += len(dependency_findings) * 5
+        score = max(8, min(100, 100 - penalty)) if (findings or dependency_findings) else 100
+        if score >= 85:
+            band = "PROTECTED"
+        elif score >= 55:
+            band = "SOME_RISKS_FOUND"
+        else:
+            band = "HIGH_EXPOSURE"
+        return score, band
+
+    @staticmethod
+    def _plain_english_summary(cwe: str, fallback_title: str, smt_ok: bool) -> Dict[str, str]:
+        mapping = {
+            "CWE-89": (
+                "Database lookup lacks input protection",
+                "Untrusted visitors could read or change private database records.",
+            ),
+            "CWE-78": (
+                "Server command step accepts raw input",
+                "Crafted input could trigger unexpected commands on the server.",
+            ),
+            "CWE-942": (
+                "Website shares private data too openly",
+                "Untrusted external websites may read signed-in customer data.",
+            ),
+            "CWE-319": (
+                "Missing encrypted connection enforcement",
+                "Visitors could be downgraded to an unencrypted connection.",
+            ),
+            "CWE-693": (
+                "Missing browser script-blocking shield",
+                "Your site lacks strict rules to stop unauthorized scripts in visitors' browsers.",
+            ),
+            "CWE-1021": (
+                "Missing clickjacking frame protection",
+                "External pages could embed your site inside hidden click frames.",
+            ),
+            "CWE-614": (
+                "Session cookie protection attributes incomplete",
+                "Login cookies are missing extra browser safeguards against theft.",
+            ),
+            "CWE-200": (
+                "Publicly visible server or setup details",
+                "Internal configuration hints or technology versions are exposed publicly.",
+            ),
+            "CWE-538": (
+                "Exposed repository metadata file",
+                "Hidden version-control metadata is reachable from the public web.",
+            ),
+        }
+        plain_title, business_impact = mapping.get(
+            cwe,
+            (fallback_title, "Security configuration can be strengthened in one click."),
+        )
+        quick_action = "Protection checked & safe" if smt_ok else "Can be protected in 1 click"
+        return {
+            "plain_title": plain_title,
+            "business_impact": business_impact,
+            "quick_action": quick_action,
+        }
 
     def _demo_simulation_findings(self, target_url: str) -> List[Dict[str, Any]]:
         """

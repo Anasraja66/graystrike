@@ -216,6 +216,178 @@ class ReportGenerator:
         return buffer.getvalue()
 
     @staticmethod
+    def generate_cyber_essentials_pdf(
+        target_domain: str,
+        security_score: int,
+        risk_band: str,
+        domain_verified: bool,
+        findings: List[Dict[str, Any]],
+        shield_active: bool = False,
+        receipt_hash: str = "",
+    ) -> bytes:
+        """Generates a plain-English UK Cyber Essentials Technical Evidence Pack PDF."""
+        buffer = BytesIO()
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=letter,
+            rightMargin=40,
+            leftMargin=40,
+            topMargin=40,
+            bottomMargin=40,
+        )
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle(
+            "CETitle",
+            parent=styles["Heading1"],
+            fontSize=21,
+            leading=26,
+            textColor=colors.HexColor("#003d3d"),
+            fontName="Helvetica-Bold",
+            spaceAfter=4,
+        )
+        sub_style = ParagraphStyle(
+            "CESub",
+            parent=styles["Normal"],
+            fontSize=10.5,
+            leading=14,
+            textColor=colors.HexColor("#475569"),
+            spaceAfter=12,
+        )
+        h2_style = ParagraphStyle(
+            "CEH2",
+            parent=styles["Heading2"],
+            fontSize=13,
+            leading=17,
+            textColor=colors.HexColor("#003d3d"),
+            fontName="Helvetica-Bold",
+            spaceBefore=12,
+            spaceAfter=6,
+        )
+        body_style = ParagraphStyle(
+            "CEBody",
+            parent=styles["Normal"],
+            fontSize=9.5,
+            leading=13,
+            textColor=colors.HexColor("#1e293b"),
+        )
+
+        elements = []
+        elements.append(Paragraph("GrayStrike — Cyber Essentials Evidence Pack", title_style))
+        elements.append(
+            Paragraph(
+                f"Plain-English Security Assessment Summary for {target_domain} | Prepared for UK Cyber Essentials Review",
+                sub_style,
+            )
+        )
+        elements.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#00bd57"), spaceAfter=12))
+
+        score_label = f"{security_score}/100 ({risk_band.replace('_', ' ').title()})"
+        summary_rows = [
+            [Paragraph("<b>Website / Domain</b>", body_style), Paragraph(target_domain, body_style)],
+            [Paragraph("<b>Security Score</b>", body_style), Paragraph(score_label, body_style)],
+            [
+                Paragraph("<b>Ownership Verified</b>", body_style),
+                Paragraph("Yes (Authorized Domain Owner)" if domain_verified else "Sandbox / Pending Verification", body_style),
+            ],
+            [
+                Paragraph("<b>Cloud Edge Shield</b>", body_style),
+                Paragraph("Active (Edge Protection Rules Ready)" if shield_active else "Available (1-Click Protection Ready)", body_style),
+            ],
+            [
+                Paragraph("<b>Generated Date (UTC)</b>", body_style),
+                Paragraph(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), body_style),
+            ],
+        ]
+        if receipt_hash:
+            summary_rows.append([Paragraph("<b>Audit Receipt SHA-256</b>", body_style), Paragraph(receipt_hash[:32] + "...", body_style)])
+
+        summary_table = Table(summary_rows, colWidths=[165, 365])
+        summary_table.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f0faf6")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ])
+        )
+        elements.append(summary_table)
+        elements.append(Spacer(1, 12))
+
+        elements.append(Paragraph("1. UK Cyber Essentials Core Control Readiness", h2_style))
+        has_high_or_crit = any(str(f.get("severity", "")).upper() in {"CRITICAL", "HIGH"} for f in findings)
+        ce_rows = [
+            ["Cyber Essentials Control", "Operational Status", "Supporting Evidence"],
+            [
+                Paragraph("<b>Boundary Firewalls &amp; Gateways</b>", body_style),
+                Paragraph("Protected" if shield_active else ("Action Needed" if has_high_or_crit else "Baseline Checked"), body_style),
+                Paragraph("Edge WAF mitigation rules generated; unauthorized internal network routing blocked.", body_style),
+            ],
+            [
+                Paragraph("<b>Secure Configuration</b>", body_style),
+                Paragraph("Reviewed" if findings else "Good Posture", body_style),
+                Paragraph("Checked HTTPS enforcement, browser protection headers, cookie flags, and exposed files.", body_style),
+            ],
+            [
+                Paragraph("<b>Access &amp; Change Control</b>", body_style),
+                Paragraph("Human Gate Active", body_style),
+                Paragraph("Code fixes isolated on dedicated branches; human review required before release.", body_style),
+            ],
+            [
+                Paragraph("<b>Malware &amp; Script Injection Defense</b>", body_style),
+                Paragraph("Checked Safely", body_style),
+                Paragraph("Automated safety verification and regression checks executed for supported weaknesses.", body_style),
+            ],
+        ]
+        ce_table = Table(ce_rows, colWidths=[150, 110, 270])
+        ce_table.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#003d3d")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ])
+        )
+        elements.append(ce_table)
+        elements.append(Spacer(1, 12))
+
+        elements.append(Paragraph("2. Plain-English Risks & Recommended Protections", h2_style))
+        if not findings:
+            elements.append(Paragraph("No high-priority website risks were flagged in this passive scan.", body_style))
+        else:
+            f_rows = [["Risk Summary", "Severity", "Protection Status"]]
+            for item in findings[:12]:
+                biz = item.get("business_summary") or {}
+                label = biz.get("plain_title") or item.get("title") or "Website Configuration Issue"
+                action = biz.get("quick_action") or ("Checked Safe" if item.get("smt_verified") else "Recommended 1-Click Fix")
+                f_rows.append([
+                    Paragraph(str(label), body_style),
+                    Paragraph(str(item.get("severity", "MEDIUM")), body_style),
+                    Paragraph(str(action), body_style),
+                ])
+            f_table = Table(f_rows, colWidths=[260, 95, 175])
+            f_table.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f5757")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 5),
+                ])
+            )
+            elements.append(f_table)
+
+        elements.append(Spacer(1, 14))
+        elements.append(
+            Paragraph(
+                "<i>Disclaimer: This evidence pack summarizes automated technical checks performed by GrayStrike "
+                "to support UK Cyber Essentials preparation. Formal certification requires assessment by an accredited Certification Body.</i>",
+                body_style,
+            )
+        )
+
+        doc.build(elements)
+        buffer.seek(0)
+        return buffer.getvalue()
+
+    @staticmethod
     def generate_compliance_packet_pdf(
         target_url: str,
         org_name: str,
@@ -375,6 +547,178 @@ class ReportGenerator:
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
         ]))
         elements.append(sign_table)
+
+        doc.build(elements)
+        buffer.seek(0)
+        return buffer.getvalue()
+
+    @staticmethod
+    def generate_cyber_essentials_pdf(
+        target_domain: str,
+        security_score: int,
+        risk_band: str,
+        domain_verified: bool,
+        findings: List[Dict[str, Any]],
+        shield_active: bool = False,
+        receipt_hash: str = "",
+    ) -> bytes:
+        """Generates a plain-English UK Cyber Essentials Technical Evidence Pack PDF."""
+        buffer = BytesIO()
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=letter,
+            rightMargin=40,
+            leftMargin=40,
+            topMargin=40,
+            bottomMargin=40,
+        )
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle(
+            "CETitle",
+            parent=styles["Heading1"],
+            fontSize=21,
+            leading=26,
+            textColor=colors.HexColor("#003d3d"),
+            fontName="Helvetica-Bold",
+            spaceAfter=4,
+        )
+        sub_style = ParagraphStyle(
+            "CESub",
+            parent=styles["Normal"],
+            fontSize=10.5,
+            leading=14,
+            textColor=colors.HexColor("#475569"),
+            spaceAfter=12,
+        )
+        h2_style = ParagraphStyle(
+            "CEH2",
+            parent=styles["Heading2"],
+            fontSize=13,
+            leading=17,
+            textColor=colors.HexColor("#003d3d"),
+            fontName="Helvetica-Bold",
+            spaceBefore=12,
+            spaceAfter=6,
+        )
+        body_style = ParagraphStyle(
+            "CEBody",
+            parent=styles["Normal"],
+            fontSize=9.5,
+            leading=13,
+            textColor=colors.HexColor("#1e293b"),
+        )
+
+        elements = []
+        elements.append(Paragraph("GrayStrike — Cyber Essentials Evidence Pack", title_style))
+        elements.append(
+            Paragraph(
+                f"Plain-English Security Assessment Summary for {target_domain} | Prepared for UK Cyber Essentials Review",
+                sub_style,
+            )
+        )
+        elements.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#00bd57"), spaceAfter=12))
+
+        score_label = f"{security_score}/100 ({risk_band.replace('_', ' ').title()})"
+        summary_rows = [
+            [Paragraph("<b>Website / Domain</b>", body_style), Paragraph(target_domain, body_style)],
+            [Paragraph("<b>Security Score</b>", body_style), Paragraph(score_label, body_style)],
+            [
+                Paragraph("<b>Ownership Verified</b>", body_style),
+                Paragraph("Yes (Authorized Domain Owner)" if domain_verified else "Sandbox / Pending Verification", body_style),
+            ],
+            [
+                Paragraph("<b>Cloud Edge Shield</b>", body_style),
+                Paragraph("Active (Edge Protection Rules Ready)" if shield_active else "Available (1-Click Protection Ready)", body_style),
+            ],
+            [
+                Paragraph("<b>Generated Date (UTC)</b>", body_style),
+                Paragraph(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), body_style),
+            ],
+        ]
+        if receipt_hash:
+            summary_rows.append([Paragraph("<b>Audit Receipt SHA-256</b>", body_style), Paragraph(receipt_hash[:32] + "...", body_style)])
+
+        summary_table = Table(summary_rows, colWidths=[165, 365])
+        summary_table.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f0faf6")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ])
+        )
+        elements.append(summary_table)
+        elements.append(Spacer(1, 12))
+
+        elements.append(Paragraph("1. UK Cyber Essentials Core Control Readiness", h2_style))
+        has_high_or_crit = any(str(f.get("severity", "")).upper() in {"CRITICAL", "HIGH"} for f in findings)
+        ce_rows = [
+            ["Cyber Essentials Control", "Operational Status", "Supporting Evidence"],
+            [
+                Paragraph("<b>Boundary Firewalls &amp; Gateways</b>", body_style),
+                Paragraph("Protected" if shield_active else ("Action Needed" if has_high_or_crit else "Baseline Checked"), body_style),
+                Paragraph("Edge WAF mitigation rules generated; unauthorized internal network routing blocked.", body_style),
+            ],
+            [
+                Paragraph("<b>Secure Configuration</b>", body_style),
+                Paragraph("Reviewed" if findings else "Good Posture", body_style),
+                Paragraph("Checked HTTPS enforcement, browser protection headers, cookie flags, and exposed files.", body_style),
+            ],
+            [
+                Paragraph("<b>Access &amp; Change Control</b>", body_style),
+                Paragraph("Human Gate Active", body_style),
+                Paragraph("Code fixes isolated on dedicated branches; human review required before release.", body_style),
+            ],
+            [
+                Paragraph("<b>Malware &amp; Script Injection Defense</b>", body_style),
+                Paragraph("Checked Safely", body_style),
+                Paragraph("Automated safety verification and regression checks executed for supported weaknesses.", body_style),
+            ],
+        ]
+        ce_table = Table(ce_rows, colWidths=[150, 110, 270])
+        ce_table.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#003d3d")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ])
+        )
+        elements.append(ce_table)
+        elements.append(Spacer(1, 12))
+
+        elements.append(Paragraph("2. Plain-English Risks & Recommended Protections", h2_style))
+        if not findings:
+            elements.append(Paragraph("No high-priority website risks were flagged in this passive scan.", body_style))
+        else:
+            f_rows = [["Risk Summary", "Severity", "Protection Status"]]
+            for item in findings[:12]:
+                biz = item.get("business_summary") or {}
+                label = biz.get("plain_title") or item.get("title") or "Website Configuration Issue"
+                action = biz.get("quick_action") or ("Checked Safe" if item.get("smt_verified") else "Recommended 1-Click Fix")
+                f_rows.append([
+                    Paragraph(str(label), body_style),
+                    Paragraph(str(item.get("severity", "MEDIUM")), body_style),
+                    Paragraph(str(action), body_style),
+                ])
+            f_table = Table(f_rows, colWidths=[260, 95, 175])
+            f_table.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f5757")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 5),
+                ])
+            )
+            elements.append(f_table)
+
+        elements.append(Spacer(1, 14))
+        elements.append(
+            Paragraph(
+                "<i>Disclaimer: This evidence pack summarizes automated technical checks performed by GrayStrike "
+                "to support UK Cyber Essentials preparation. Formal certification requires assessment by an accredited Certification Body.</i>",
+                body_style,
+            )
+        )
 
         doc.build(elements)
         buffer.seek(0)
