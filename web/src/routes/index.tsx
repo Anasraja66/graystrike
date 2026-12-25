@@ -1,32 +1,26 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
-  ArrowDownRight,
   ArrowRight,
-  ArrowUpRight,
-  BadgeCheck,
+  Building2,
   Check,
   CheckCircle2,
-  ChevronRight,
-  CircleAlert,
-  Clock3,
+  ChevronDown,
   Code2,
-  Fingerprint,
+  Cpu,
+  FileCheck2,
   GitBranch,
-  HeartHandshake,
+  Globe,
+  Layers,
   Loader2,
   LockKeyhole,
   Menu,
-  ScanLine,
   Shield,
   ShieldCheck,
   Sparkles,
-  Workflow,
+  Terminal,
   X,
 } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
-import scanPreview from "@/assets/graystrike-scan-product.png";
 
 const API_BASE = (import.meta.env["VITE_API_BASE_URL"] || "").replace(/\/$/, "");
 
@@ -59,6 +53,7 @@ type CloudShieldResponse = {
   shield_id: string;
   domain: string;
   provider: string;
+  deployment_mode?: string;
   active_waf_rules: number;
   rules: ShieldRule[];
 };
@@ -87,95 +82,76 @@ type DomainChallenge = {
   errors?: string[];
 };
 
+const showcaseTabs = [
+  {
+    id: "sme",
+    step: "01 · FOUNDERS & SMES",
+    label: "Business Owners & Edge Protection",
+    title: "Protect live web apps without waiting for developer sprints",
+    copy: "Verify ownership of your domain, run a passive posture inspection in seconds, and deploy 1-Click Cloudflare WAF or Nginx virtual-patching rules while permanent code fixes are scheduled.",
+    metrics: [
+      { label: "Domain Verification", value: "DNS TXT / .well-known" },
+      { label: "Edge Protection", value: "Cloudflare / Nginx Rules" },
+      { label: "Destructive Payloads", value: "Disabled (Passive Only)" },
+    ],
+    ctaLabel: "Activate 1-Click Shield Demo",
+  },
+  {
+    id: "dev",
+    step: "02 · DEVSECOPS TEAMS",
+    label: "Engineering & Pull Request Gate",
+    title: "Targeted AST patches paired with regression checks before merge",
+    copy: "Every modeled SQLi, Command Injection, Path Traversal, XSS, or CORS sink runs through sketch-constrained CEGIS repair, ghost-symbol unification, and isolated remediation branches—never pushing directly to main.",
+    metrics: [
+      { label: "Protected Branches", value: "Direct Merge Blocked" },
+      { label: "Hallucination Guard", value: "Symbolic Unification" },
+      { label: "Merge Control", value: "Human Approve / Rollback" },
+    ],
+    ctaLabel: "Open Authorized Audit Console",
+  },
+  {
+    id: "formal",
+    step: "03 · ASSURANCE & RESEARCH",
+    label: "Z3 Subset Checks & Causal Telemetry",
+    title: "Honest formal checks backed by vector clocks and selective rollback",
+    copy: "When an invariant is modeled in Z3, GrayStrike requires UNSAT before approval; unmodeled checks stay explicitly flagged as NOT_MODELED_IN_Z3 and route straight to human review.",
+    metrics: [
+      { label: "Formal Oracle", value: "Microsoft Z3 (Fail-Closed)" },
+      { label: "Stale Merge Prevention", value: "CPL Vector Clocks" },
+      { label: "Post-Compromise", value: "Provenance DAG Rollback" },
+    ],
+    ctaLabel: "Inspect Z3 Verdicts",
+  },
+];
+
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "GrayStrike — Find it. Fix it. Get back to work." },
+      { title: "GrayStrike — Verifiable AppSec & Automated Remediation" },
       {
         name: "description",
         content:
-          "Find security gaps, review fixes, and protect your website and apps with GrayStrike. Security that works in the background.",
+          "Find security gaps, verify domain ownership, deploy edge shields, and review Z3-checked fixes in one unified security workspace.",
       },
-      { property: "og:title", content: "GrayStrike — Find it. Fix it. Get back to work." },
+      { property: "og:title", content: "GrayStrike — Verifiable AppSec & Automated Remediation" },
       {
         property: "og:description",
         content:
-          "Find security gaps, review fixes, and protect your website and apps with GrayStrike.",
+          "Find security gaps, deploy 1-Click Cloud WAF rules, and review isolated code fixes with GrayStrike.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: GrayStrikeHome,
 });
 
-const issues = [
-  {
-    number: "01",
-    icon: CircleAlert,
-    title: "Endless false alarms",
-    copy: "When every warning sounds urgent, the real risks are harder to spot.",
-  },
-  {
-    number: "02",
-    icon: Clock3,
-    title: "Slow patching cycles",
-    copy: "Small security gaps linger while fixes wait in an already busy queue.",
-  },
-  {
-    number: "03",
-    icon: Workflow,
-    title: "Room for human error",
-    copy: "Manual checks miss things. Repeatable security shouldn't rely on memory.",
-  },
-];
-
-const safeguards = [
-  {
-    icon: BadgeCheck,
-    title: "Findings you can trust",
-    copy: "Every finding is checked before it reaches your team.",
-  },
-  {
-    icon: Sparkles,
-    title: "Fixes ready to review",
-    copy: "Get a practical repair alongside a clear explanation of the issue.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Protection around the clock",
-    copy: "Keep an eye on your digital systems, not just during office hours.",
-  },
-];
-
-const steps = [
-  {
-    number: "01",
-    icon: ScanLine,
-    title: "Connect your website",
-    copy: "Start with your website or repository. No security expertise required.",
-  },
-  {
-    number: "02",
-    icon: Fingerprint,
-    title: "GrayStrike checks for gaps",
-    copy: "A background scan looks for the issues that put your business at risk.",
-  },
-  {
-    number: "03",
-    icon: GitBranch,
-    title: "Review and apply fixes",
-    copy: "See what changed, understand why, and decide when to apply the fix.",
-  },
-];
-
-const productPillars = [
-  { icon: ShieldCheck, label: "Evidence-backed findings" },
-  { icon: Code2, label: "Reviewable repairs" },
-  { icon: LockKeyhole, label: "Security, built in" },
-];
-
 function GrayStrikeHome() {
+  const [persona, setPersona] = useState<"business" | "engineering">("business");
+  const [scrolled, setScrolled] = useState(false);
+  const [megaOpen, setMegaOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState(0);
+
   const [website, setWebsite] = useState("");
   const [scanMessage, setScanMessage] = useState("");
   const [isScanning, setIsScanning] = useState(false);
@@ -184,7 +160,14 @@ function GrayStrikeHome() {
   const [verifyingDomain, setVerifyingDomain] = useState(false);
   const [shieldResult, setShieldResult] = useState<CloudShieldResponse | null>(null);
   const [shieldLoading, setShieldLoading] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    function onScroll() {
+      setScrolled(window.scrollY > 24);
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   async function handleEnableShield() {
     if (!auditResult) return;
@@ -230,7 +213,7 @@ function GrayStrikeHome() {
         headers: reqHeaders,
         body: JSON.stringify({
           target_url: targetUrl,
-          client_name: "Web Visitor",
+          client_name: persona === "business" ? "Business Owner" : "Engineering Team",
           environment: "ci_cd_sandbox",
           user_role: "secops_admin",
           auto_remediate: true,
@@ -239,7 +222,8 @@ function GrayStrikeHome() {
       });
 
       const data = await response.json().catch(() => ({}));
-      const blockedPayload = data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
+      const blockedPayload =
+        data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
 
       if (response.status === 403 && blockedPayload?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
         setAuditResult(null);
@@ -318,7 +302,7 @@ function GrayStrikeHome() {
     event.preventDefault();
     const raw = website.trim();
     if (!raw) {
-      setScanMessage("Enter your website or app address to run an instant audit.");
+      setScanMessage("Enter your website or app URL to inspect posture or launch the sandbox demo.");
       return;
     }
 
@@ -327,399 +311,862 @@ function GrayStrikeHome() {
     await executeAudit(normalizedUrl, "live");
   }
 
+  function triggerQuickDemo() {
+    const demoTarget = website.trim()
+      ? /^https?:\/\//i.test(website.trim())
+        ? website.trim()
+        : `https://${website.trim()}`
+      : "https://elixlumi.com";
+    setWebsite(demoTarget);
+    executeAudit(demoTarget, "demo");
+    const el = document.getElementById("platform");
+    if (el) el.scrollIntoView({ behavior: "smooth" });
+  }
+
+  const currentTab = showcaseTabs[activeTab] ?? {
+    id: "sme",
+    step: "",
+    label: "",
+    title: "",
+    copy: "",
+    metrics: [] as Array<{ label: string; value: string }>,
+    ctaLabel: "",
+  };
+
   return (
     <main id="home">
-      <header className="site-header">
-        <div className="site-header-inner">
-          <a className="brand" href="#home" aria-label="GrayStrike home">
-            <span className="brand-mark"><Shield aria-hidden="true" /></span>
-            <span>Gray<span className="brand-name-accent">Strike</span></span>
-          </a>
+      {/* 2-Tier Floating Header */}
+      <header className="pl-header-shell">
+        <div className="page-width">
+          <div className="pl-persona-bar">
+            <div className="pl-persona-tabs" role="tablist" aria-label="Target audience">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={persona === "business"}
+                className={`pl-persona-tab${persona === "business" ? " pl-persona-tab-active" : ""}`}
+                onClick={() => setPersona("business")}
+              >
+                <Building2 aria-hidden="true" />
+                For Businesses
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={persona === "engineering"}
+                className={`pl-persona-tab${persona === "engineering" ? " pl-persona-tab-active" : ""}`}
+                onClick={() => setPersona("engineering")}
+              >
+                <Terminal aria-hidden="true" />
+                For Engineering Teams
+              </button>
+            </div>
+            <Link to="/audit-console" className="pl-login-link">
+              Sign in · Audit Console
+            </Link>
+          </div>
 
-          <nav className={`desktop-nav${menuOpen ? " nav-open" : ""}`} aria-label="Main navigation">
-            <a href="#platform" onClick={() => setMenuOpen(false)}>Platform</a>
-            <a href="#why-graystrike" onClick={() => setMenuOpen(false)}>The problem</a>
-            <a href="#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
-            <a href="#trust" onClick={() => setMenuOpen(false)}>Trust &amp; compliance</a>
-          </nav>
+          <div className={`pl-navbar${scrolled ? " pl-navbar-scrolled" : ""}`}>
+            <div className="pl-navbar-row">
+              <div className="pl-brand-group">
+                <a className="pl-brand" href="#home" aria-label="GrayStrike home">
+                  <span className="pl-brand-icon">
+                    <span className="pl-brand-inner">
+                      <Shield aria-hidden="true" />
+                    </span>
+                  </span>
+                  <span>GrayStrike</span>
+                </a>
 
-          <div className="header-cta">
-            <Button asChild size="sm" className="button-blue header-start">
-              <a href="#free-scan">Start securing <ArrowUpRight aria-hidden="true" /></a>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="mobile-menu-toggle"
-              aria-label={menuOpen ? "Close navigation" : "Open navigation"}
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen(!menuOpen)}
-            >
-              {menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
-            </Button>
+                <nav className="pl-nav-links" aria-label="Primary navigation">
+                  <button
+                    type="button"
+                    className={`pl-nav-item${megaOpen ? " pl-nav-item-open" : ""}`}
+                    aria-expanded={megaOpen}
+                    onClick={() => setMegaOpen((v) => !v)}
+                  >
+                    Capabilities <ChevronDown aria-hidden="true" />
+                  </button>
+                  <a className="pl-nav-item" href="#capabilities">Platform</a>
+                  <a className="pl-nav-item" href="#workflow">Workflow</a>
+                  <a className="pl-nav-item" href="#trust">Trust &amp; Governance</a>
+                </nav>
+              </div>
+
+              <div className="pl-nav-actions">
+                <span className="pl-region-badge">
+                  <Globe size={13} aria-hidden="true" /> UK / EU
+                </span>
+                <button
+                  type="button"
+                  className="pl-btn-secondary-dark pl-btn-sm"
+                  onClick={triggerQuickDemo}
+                >
+                  Run Sandbox Demo
+                </button>
+                <a href="#free-scan" className="pl-btn-primary pl-btn-sm">
+                  Scan free
+                </a>
+              </div>
+
+              <button
+                type="button"
+                className="pl-mobile-toggle"
+                aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+              >
+                {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+              </button>
+            </div>
+
+            {megaOpen && (
+              <div className="pl-mega-panel">
+                <div className="pl-mega-grid">
+                  <a href="#capabilities" className="pl-mega-item" onClick={() => setMegaOpen(false)}>
+                    <span className="pl-mega-icon"><ShieldCheck aria-hidden="true" /></span>
+                    <div>
+                      <strong>Passive Surface Audit</strong>
+                      <span>Checks HTTPS/HSTS, CSP, cookies, CORS reflection, and exposed dotfiles.</span>
+                    </div>
+                  </a>
+                  <a href="#capabilities" className="pl-mega-item" onClick={() => setMegaOpen(false)}>
+                    <span className="pl-mega-icon"><Code2 aria-hidden="true" /></span>
+                    <div>
+                      <strong>CEGIS + Z3 Subset Repair</strong>
+                      <span>Surgical fixes for modeled CWEs without ghost APIs or hidden silent merges.</span>
+                    </div>
+                  </a>
+                  <a href="#capabilities" className="pl-mega-item" onClick={() => setMegaOpen(false)}>
+                    <span className="pl-mega-icon"><Layers aria-hidden="true" /></span>
+                    <div>
+                      <strong>1-Click Cloud WAF Shield</strong>
+                      <span>Ready-to-deploy Cloudflare WAF &amp; Nginx virtual patching rules with zero code edits.</span>
+                    </div>
+                  </a>
+                  <a href="#trust" className="pl-mega-item" onClick={() => setMegaOpen(false)}>
+                    <span className="pl-mega-icon"><GitBranch aria-hidden="true" /></span>
+                    <div>
+                      <strong>Human-Gated Pull Requests</strong>
+                      <span>Direct push to main blocked; isolated fix branches reviewed via JWT Audit Console.</span>
+                    </div>
+                  </a>
+                </div>
+                <div className="pl-mega-promo">
+                  <div>
+                    <span className="pl-mega-promo-tag">ASSUME-GUARANTEE · Z3 VERIFIED</span>
+                    <h3>Inspect agent votes and formal verdicts in real time</h3>
+                    <p>Every scan logs domain verification, Z3 verdicts, and human approval status in PostgreSQL/SQLite.</p>
+                  </div>
+                  <Link to="/audit-console" className="pl-btn-primary pl-btn-sm" onClick={() => setMegaOpen(false)}>
+                    Open Audit Console <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            )}
+
+            {mobileMenuOpen && (
+              <div className="pl-mobile-drawer">
+                <a href="#capabilities" onClick={() => setMobileMenuOpen(false)}>Platform Capabilities</a>
+                <a href="#workflow" onClick={() => setMobileMenuOpen(false)}>How It Works</a>
+                <a href="#trust" onClick={() => setMobileMenuOpen(false)}>Trust &amp; Governance</a>
+                <Link to="/audit-console" onClick={() => setMobileMenuOpen(false)}>Audit Console</Link>
+                <button
+                  type="button"
+                  className="pl-btn-primary"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    triggerQuickDemo();
+                  }}
+                >
+                  Run Sandbox Demo
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
-      <section className="hero-section" id="platform">
-        <div className="hero-layout page-width">
-          <div className="hero-copy">
-            <a className="hero-eyebrow" href="#platform">
-              <span className="eyebrow-icon"><ShieldCheck aria-hidden="true" /></span>
-              <span>Security should fix itself.</span>
-              <ArrowRight aria-hidden="true" />
-            </a>
-            <h1>Autonomous security.<br />Automatic code repair.<br /><span>Zero effort.</span></h1>
-            <p className="hero-description">
-              Stop worrying about security gaps. GrayStrike finds vulnerabilities in your digital
-              systems and helps you fix what matters—without the noise.
-            </p>
-
-            <form className="scan-form" id="free-scan" onSubmit={handleScan}>
-              <label className="sr-only" htmlFor="scan-website">Your website or app URL</label>
-              <div className="url-input-wrap">
-                <LockKeyhole aria-hidden="true" />
-                <input
-                  id="scan-website"
-                  name="website"
-                  type="text"
-                  inputMode="url"
-                  placeholder="Enter your website or app URL"
-                  autoComplete="url"
-                  value={website}
-                  onChange={(event) => {
-                    setWebsite(event.target.value);
-                    if (scanMessage) setScanMessage("");
-                  }}
-                />
-                <span className="https-hint">https://</span>
+      {/* Split Hero */}
+      <section className="pl-hero" id="platform">
+        <div className="page-width">
+          <div className="pl-hero-grid">
+            <div>
+              <div className="pl-rating-row">
+                <span className="pl-rating-pill">
+                  <Sparkles aria-hidden="true" /> UK &amp; EU Ready
+                </span>
+                <span>175 verified engine tests · Fail-closed Z3 oracle</span>
               </div>
-              <Button type="submit" className="button-blue scan-button" disabled={isScanning}>
-                {isScanning ? (
-                  <>Scanning <Loader2 className="animate-spin" aria-hidden="true" /></>
-                ) : (
-                  <>Scan free <ArrowRight aria-hidden="true" /></>
-                )}
-              </Button>
-              {scanMessage && (
-                <p className={`scan-feedback${auditResult && !isScanning ? " scan-feedback-success" : ""}`} role="status">
-                  {scanMessage}
-                </p>
+
+              {persona === "business" ? (
+                <h1 className="pl-hero-title">
+                  The all-in-one security engine that keeps your apps{" "}
+                  <span className="pl-hero-highlight">protected automatically.</span>
+                </h1>
+              ) : (
+                <h1 className="pl-hero-title">
+                  Neuro-symbolic AppSec built for{" "}
+                  <span className="pl-hero-highlight">verified code remediation.</span>
+                </h1>
               )}
-            </form>
-            <div className="hero-note">
-              <span className="note-check"><Check aria-hidden="true" /></span>
-              <span>No card needed</span>
-              <span className="note-separator" aria-hidden="true">·</span>
-              <span>Know what needs fixing</span>
-            </div>
 
-            <div className="trust-strip" aria-label="Security that fits into your workflow">
-              {productPillars.map(({ icon: Icon, label }) => (
-                <span key={label}><Icon aria-hidden="true" />{label}</span>
-              ))}
-            </div>
-          </div>
+              <p className="pl-hero-sub">
+                {persona === "business"
+                  ? "Verify domain ownership in one step, inspect live exposures without touching production traffic, and block attacks via 1-Click Cloud WAF rules or reviewable fixes."
+                  : "Unify passive HTTP/EASM inspection, sketch-constrained CEGIS repair, Z3 subset checks, and human-gated pull requests in one verifiable pipeline."}
+              </p>
 
-          <div className="hero-visual" aria-label={auditResult ? `Audit report for ${auditResult.target_domain}` : "Example GrayStrike security audit"}>
-            <div className="visual-topline">
-              <span className="visual-live">
-                <span />
-                {verificationChallenge
-                  ? `Verify · ${verificationChallenge.domain}`
-                  : auditResult
-                    ? `Audit · ${auditResult.target_domain}`
-                    : "Example audit"}
-              </span>
-              <span className="visual-caption">
-                {verificationChallenge
-                  ? "OWNERSHIP CHECK REQUIRED"
-                  : auditResult
-                    ? `${auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION" ? "SANDBOX DEMO" : "LIVE CHECK"} · ${auditResult.findings_count} FINDINGS`
-                    : "CLEAR. CHECKED. READY."}
-              </span>
-            </div>
-            {verificationChallenge ? (
-              <div className="live-audit-panel">
-                <div className="live-audit-summary">
-                  <div>
-                    <strong>Verify Domain Ownership</strong>
-                    <span>Authorize live scanning for {verificationChallenge.domain} via DNS TXT or HTTP file</span>
-                  </div>
-                  <div className="live-audit-actions">
-                    <button
-                      type="button"
-                      className="shield-activate-btn"
-                      disabled={verifyingDomain || isScanning}
-                      onClick={handleConfirmDomainVerification}
-                    >
-                      {verifyingDomain ? "Checking..." : "Check & Run Live Scan"}
-                    </button>
-                    <button
-                      type="button"
-                      className="reset-preview-btn"
-                      disabled={isScanning}
-                      onClick={() => executeAudit(verificationChallenge.normalized_url, "demo")}
-                    >
-                      Run Sandbox Demo
-                    </button>
-                    <button
-                      type="button"
-                      className="reset-preview-btn"
-                      onClick={() => setVerificationChallenge(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-                <div className="live-finding-card">
-                  <div className="live-finding-head">
-                    <span className="severity-pill severity-medium">OPTION A · DNS TXT</span>
-                    <span className="finding-cwe">{verificationChallenge.dns_txt_record.host}</span>
-                  </div>
-                  <pre className="finding-fix-preview"><code>{verificationChallenge.dns_txt_record.value}</code></pre>
-                </div>
-                <div className="live-finding-card">
-                  <div className="live-finding-head">
-                    <span className="severity-pill severity-low">OPTION B · HTTP WELL-KNOWN</span>
-                  </div>
-                  <p className="finding-location">{verificationChallenge.http_well_known.url}</p>
-                  <pre className="finding-fix-preview"><code>{verificationChallenge.http_well_known.expected_body}</code></pre>
-                </div>
-                {verificationChallenge.errors && verificationChallenge.errors.length > 0 && (
-                  <p className="finding-location">Latest check: {verificationChallenge.errors[0]}</p>
-                )}
-              </div>
-            ) : auditResult ? (
-              <div className="live-audit-panel">
-                <div className="live-audit-summary">
-                  <div>
-                    <strong>Executive Risk Report</strong>
-                    <span>
-                      {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
-                        ? "Sandbox Demo Mode"
-                        : "Live Non-Destructive HTTP Check"}{" "}
-                      · {auditResult.audit_duration_seconds}s
-                    </span>
-                  </div>
-                  <div className="live-audit-actions">
-                    <button
-                      type="button"
-                      className="shield-activate-btn"
-                      disabled={shieldLoading}
-                      onClick={handleEnableShield}
-                    >
-                      {shieldResult ? "Cloud Shield Active" : shieldLoading ? "Activating..." : "1-Click Cloud Shield"}
-                    </button>
-                    <button
-                      type="button"
-                      className="reset-preview-btn"
-                      onClick={() => {
-                        setAuditResult(null);
-                        setShieldResult(null);
+              <form className="pl-scan-box" id="free-scan" onSubmit={handleScan}>
+                <label className="sr-only" htmlFor="scan-website">Website or application URL</label>
+                <div className="pl-scan-row">
+                  <div className="pl-input-wrap">
+                    <LockKeyhole aria-hidden="true" />
+                    <input
+                      id="scan-website"
+                      name="website"
+                      type="text"
+                      inputMode="url"
+                      placeholder="Enter your website URL (e.g. yourcompany.co.uk)"
+                      autoComplete="url"
+                      value={website}
+                      onChange={(e) => {
+                        setWebsite(e.target.value);
+                        if (scanMessage) setScanMessage("");
                       }}
-                    >
-                      Reset preview
-                    </button>
+                    />
                   </div>
+                  <button type="submit" className="pl-btn-primary pl-btn-lg" disabled={isScanning}>
+                    {isScanning ? (
+                      <>Scanning <Loader2 size={16} className="animate-spin" aria-hidden="true" /></>
+                    ) : (
+                      <>Scan free <ArrowRight size={16} aria-hidden="true" /></>
+                    )}
+                  </button>
                 </div>
-                {shieldResult && (
-                  <div className="live-finding-card shield-active-card">
-                    <div className="live-finding-head">
-                      <span className="severity-pill severity-low">EDGE SHIELD ACTIVE</span>
-                      <span className="finding-cwe">{shieldResult.active_waf_rules} virtual-patch rules</span>
-                      <span className="finding-verified">
-                        <CheckCircle2 aria-hidden="true" /> No Code Edits Required
-                      </span>
-                    </div>
-                    <p className="finding-location">
-                      Cloudflare WAF / edge rules ready for {shieldResult.domain}:
-                    </p>
-                    <pre className="finding-fix-preview">
-                      <code>{shieldResult.rules.map((r) => `${r.cwe}: ${r.rule_snippet}`).join("\n")}</code>
-                    </pre>
-                  </div>
-                )}
-                <div className="live-findings-list">
-                  {auditResult.findings.length === 0 ? (
-                    <article className="live-finding-card">
-                      <h3>No passive security header or CORS gaps flagged on landing URL.</h3>
-                      <p className="finding-location">Deep authenticated or API testing requires authorization.</p>
-                    </article>
-                  ) : (
-                    auditResult.findings.map((finding, idx) => (
-                      <article className="live-finding-card" key={`${finding.cwe}-${idx}`}>
-                        <div className="live-finding-head">
-                          <span className={`severity-pill severity-${finding.severity.toLowerCase()}`}>
-                            {finding.severity}
-                          </span>
-                          <span className="finding-cwe">{finding.cwe}</span>
-                          <span className={finding.smt_verified ? "finding-verified" : "finding-cwe"}>
-                            <CheckCircle2 aria-hidden="true" />
-                            {finding.smt_verified ? "Z3 Subset Checked (UNSAT)" : "Advisory Review"}
-                          </span>
-                        </div>
-                        <h3>{finding.title}</h3>
-                        <p className="finding-location">{finding.location}</p>
-                        {finding.evidence?.observed_header && (
-                          <p className="finding-location">Evidence: {finding.evidence.observed_header}</p>
-                        )}
-                        {finding.repaired_code && (
-                          <pre className="finding-fix-preview"><code>{finding.repaired_code}</code></pre>
-                        )}
-                      </article>
-                    ))
-                  )}
+
+                <div className="pl-hero-cta-row">
+                  <button
+                    type="button"
+                    className="pl-btn-outline-light"
+                    disabled={isScanning}
+                    onClick={triggerQuickDemo}
+                  >
+                    Try Instant Sandbox Demo
+                  </button>
+                  <Link to="/audit-console" className="pl-login-link">
+                    Review approvals in Audit Console
+                  </Link>
                 </div>
-                {auditResult.limitations && auditResult.limitations.length > 0 && (
-                  <p className="finding-location">
-                    Scope note: {auditResult.limitations[0]}
+
+                {scanMessage && (
+                  <p className={`scan-feedback${auditResult && !isScanning ? " scan-feedback-success" : ""}`} role="status">
+                    {scanMessage}
                   </p>
                 )}
-              </div>
-            ) : (
-              <div className="product-preview">
-                <img
-                  src={scanPreview}
-                  width={1536}
-                  height={1024}
-                  alt="Example GrayStrike security audit: three findings analyzed with remediation previews ready for review."
-                  fetchPriority="high"
-                />
-              </div>
-            )}
-            <div className="visual-footline">
-              <span><CheckCircle2 aria-hidden="true" /> Reviewable fixes · Human gate</span>
-              <a href="#how-it-works">See how it works <ArrowRight aria-hidden="true" /></a>
-            </div>
-          </div>
-        </div>
-        <a className="hero-scroll" href="#why-graystrike">
-          <ArrowDownRight aria-hidden="true" /> The cost of waiting
-        </a>
-      </section>
 
-      <section className="problem-section section-pad" id="why-graystrike">
-        <div className="page-width">
-          <div className="section-heading problem-heading">
-            <div>
-              <span className="section-kicker"><span /> WHY GRAYSTRIKE</span>
-              <h2>Security shouldn't become<br />another full-time job.</h2>
-            </div>
-            <p>Keeping your business safe matters. Chasing alerts, patches, and checklists shouldn’t take over your day.</p>
-          </div>
-
-          <div className="contrast-grid">
-            <div className="contrast-column challenge-column">
-              <div className="contrast-overline"><CircleAlert aria-hidden="true" />WITHOUT A BETTER WAY</div>
-              {issues.map(({ number, icon: Icon, title, copy }) => (
-                <article className="issue-row" key={number}>
-                  <span className="issue-number">{number}</span>
-                  <span className="issue-icon"><Icon aria-hidden="true" /></span>
-                  <span className="issue-text"><strong>{title}</strong><span>{copy}</span></span>
-                </article>
-              ))}
-            </div>
-            <div className="contrast-column benefit-column">
-              <div className="contrast-overline"><ShieldCheck aria-hidden="true" />A CLEARER WAY FORWARD</div>
-              {safeguards.map(({ icon: Icon, title, copy }) => (
-                <article className="benefit-row" key={title}>
-                  <span className="benefit-icon"><Icon aria-hidden="true" /></span>
-                  <span className="issue-text"><strong>{title}</strong><span>{copy}</span></span>
-                  <Check aria-hidden="true" className="benefit-check" />
-                </article>
-              ))}
-              <a href="#free-scan" className="text-link">Make security a little simpler <ArrowRight aria-hidden="true" /></a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="how-section section-pad" id="how-it-works">
-        <div className="page-width">
-          <div className="section-heading how-heading">
-            <div>
-              <span className="section-kicker"><span /> HOW IT WORKS</span>
-              <h2>Three steps.<br /><span>Less on your plate.</span></h2>
-            </div>
-            <p>From the first check to a reviewed repair, every step stays clear and in your hands.</p>
-          </div>
-
-          <div className="steps-grid">
-            {steps.map(({ number, icon: Icon, title, copy }, index) => (
-              <article className="step-card" key={number}>
-                <div className="step-topline">
-                  <span className="step-icon"><Icon aria-hidden="true" /></span>
-                  <span className="step-index">STEP {number}</span>
-                  {index < steps.length - 1 && <span className="step-track" aria-hidden="true"><ChevronRight /></span>}
+                <div className="pl-hero-checks">
+                  <span><Check aria-hidden="true" /> Domain ownership gated</span>
+                  <span><Check aria-hidden="true" /> SSRF-protected requests</span>
+                  <span><Check aria-hidden="true" /> Direct main merge blocked</span>
                 </div>
-                <h3>{title}</h3>
-                <p>{copy}</p>
-              </article>
+              </form>
+            </div>
+
+            {/* Right Visual: Interactive Result / Ownership Verification OR Pennylane Dual-Node Card */}
+            <div className="pl-hero-visual" aria-label={auditResult ? `Audit report for ${auditResult.target_domain}` : "GrayStrike architecture preview"}>
+              <div className="pl-visual-bar">
+                <span className="pl-visual-dot">
+                  <i aria-hidden="true" />
+                  {verificationChallenge
+                    ? `Ownership Gate · ${verificationChallenge.domain}`
+                    : auditResult
+                      ? `${auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION" ? "Sandbox Demo" : "Live Inspection"} · ${auditResult.target_domain}`
+                      : "Business + Engineering Control Plane"}
+                </span>
+                <span>
+                  {verificationChallenge
+                    ? "VERIFICATION REQUIRED"
+                    : auditResult
+                      ? `${auditResult.findings_count} FINDINGS`
+                      : "CLEAR · CHECKED · GATED"}
+                </span>
+              </div>
+
+              {verificationChallenge ? (
+                <div className="live-audit-panel">
+                  <div className="live-audit-summary">
+                    <div>
+                      <strong>Verify Domain Ownership</strong>
+                      <span>Authorize live scanning for {verificationChallenge.domain} via DNS TXT or HTTP file</span>
+                    </div>
+                    <div className="live-audit-actions">
+                      <button
+                        type="button"
+                        className="shield-activate-btn"
+                        disabled={verifyingDomain || isScanning}
+                        onClick={handleConfirmDomainVerification}
+                      >
+                        {verifyingDomain ? "Checking..." : "Check & Run Live Scan"}
+                      </button>
+                      <button
+                        type="button"
+                        className="reset-preview-btn"
+                        disabled={isScanning}
+                        onClick={() => executeAudit(verificationChallenge.normalized_url, "demo")}
+                      >
+                        Run Sandbox Demo
+                      </button>
+                      <button
+                        type="button"
+                        className="reset-preview-btn"
+                        onClick={() => setVerificationChallenge(null)}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                  <div className="live-finding-card">
+                    <div className="live-finding-head">
+                      <span className="severity-pill severity-medium">OPTION A · DNS TXT</span>
+                      <span className="finding-cwe">{verificationChallenge.dns_txt_record.host}</span>
+                    </div>
+                    <pre className="finding-fix-preview"><code>{verificationChallenge.dns_txt_record.value}</code></pre>
+                  </div>
+                  <div className="live-finding-card">
+                    <div className="live-finding-head">
+                      <span className="severity-pill severity-low">OPTION B · HTTP WELL-KNOWN</span>
+                    </div>
+                    <p className="finding-location">{verificationChallenge.http_well_known.url}</p>
+                    <pre className="finding-fix-preview"><code>{verificationChallenge.http_well_known.expected_body}</code></pre>
+                  </div>
+                  {verificationChallenge.errors && verificationChallenge.errors.length > 0 && (
+                    <p className="finding-location">Latest check: {verificationChallenge.errors[0]}</p>
+                  )}
+                </div>
+              ) : auditResult ? (
+                <div className="live-audit-panel">
+                  <div className="live-audit-summary">
+                    <div>
+                      <strong>Executive Risk Report</strong>
+                      <span>
+                        {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
+                          ? "Sandbox Demo Mode"
+                          : "Live Non-Destructive HTTP Check"}{" "}
+                        · {auditResult.audit_duration_seconds}s
+                      </span>
+                    </div>
+                    <div className="live-audit-actions">
+                      <button
+                        type="button"
+                        className="shield-activate-btn"
+                        disabled={shieldLoading}
+                        onClick={handleEnableShield}
+                      >
+                        {shieldResult ? "Cloud Shield Active" : shieldLoading ? "Activating..." : "1-Click Cloud Shield"}
+                      </button>
+                      <button
+                        type="button"
+                        className="reset-preview-btn"
+                        onClick={() => {
+                          setAuditResult(null);
+                          setShieldResult(null);
+                          setScanMessage("");
+                        }}
+                      >
+                        Reset preview
+                      </button>
+                    </div>
+                  </div>
+                  {shieldResult && (
+                    <div className="live-finding-card shield-active-card">
+                      <div className="live-finding-head">
+                        <span className="severity-pill severity-low">EDGE SHIELD ACTIVE</span>
+                        <span className="finding-cwe">{shieldResult.active_waf_rules} virtual-patch rules</span>
+                        <span className="finding-verified">
+                          <CheckCircle2 aria-hidden="true" /> No Code Edits Required
+                        </span>
+                      </div>
+                      <p className="finding-location">
+                        {shieldResult.provider.toUpperCase()} rules ready for {shieldResult.domain}:
+                      </p>
+                      <pre className="finding-fix-preview">
+                        <code>{shieldResult.rules.map((r) => `${r.cwe}: ${r.rule_snippet}`).join("\n")}</code>
+                      </pre>
+                    </div>
+                  )}
+                  <div className="live-findings-list">
+                    {auditResult.findings.length === 0 ? (
+                      <article className="live-finding-card">
+                        <h3>No passive security header or CORS gaps flagged on landing URL.</h3>
+                        <p className="finding-location">Deep authenticated or API testing requires authorization.</p>
+                      </article>
+                    ) : (
+                      auditResult.findings.map((finding, idx) => (
+                        <article className="live-finding-card" key={`${finding.cwe}-${idx}`}>
+                          <div className="live-finding-head">
+                            <span className={`severity-pill severity-${finding.severity.toLowerCase()}`}>
+                              {finding.severity}
+                            </span>
+                            <span className="finding-cwe">{finding.cwe}</span>
+                            <span className={finding.smt_verified ? "finding-verified" : "finding-cwe"}>
+                              <CheckCircle2 aria-hidden="true" />
+                              {finding.smt_verified ? "Z3 Subset Checked (UNSAT)" : "Advisory Review"}
+                            </span>
+                          </div>
+                          <h3>{finding.title}</h3>
+                          <p className="finding-location">{finding.location}</p>
+                          {finding.evidence?.observed_header && (
+                            <p className="finding-location">Evidence: {finding.evidence.observed_header}</p>
+                          )}
+                          {finding.repaired_code && (
+                            <pre className="finding-fix-preview"><code>{finding.repaired_code}</code></pre>
+                          )}
+                        </article>
+                      ))
+                    )}
+                  </div>
+                  {auditResult.limitations && auditResult.limitations.length > 0 && (
+                    <p className="finding-location">Scope note: {auditResult.limitations[0]}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="pl-collab-diagram">
+                  <div className="pl-collab-grid">
+                    <div className="pl-collab-card">
+                      <div className="pl-collab-head">
+                        <span className="pl-avatar-badge">BO</span>
+                        <div>
+                          <strong>Business Owner</strong>
+                          <span>Production Domain</span>
+                        </div>
+                      </div>
+                      <div className="pl-chip-list">
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><Globe aria-hidden="true" /></span>
+                          <span>DNS TXT / .well-known Gate</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><ShieldCheck aria-hidden="true" /></span>
+                          <span>TLS, CSP, CORS &amp; Secrets</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><Layers aria-hidden="true" /></span>
+                          <span>1-Click Cloudflare Shield</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><FileCheck2 aria-hidden="true" /></span>
+                          <span>Audit Evidence Receipts</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pl-center-node">
+                      <span className="pl-center-circle">
+                        <Shield aria-hidden="true" />
+                      </span>
+                      <span>VERIFIED SYNC</span>
+                    </div>
+
+                    <div className="pl-collab-card">
+                      <div className="pl-collab-head">
+                        <span className="pl-avatar-badge">SE</span>
+                        <div>
+                          <strong>Security &amp; Dev Team</strong>
+                          <span>Protected Repo</span>
+                        </div>
+                      </div>
+                      <div className="pl-chip-list">
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><Cpu aria-hidden="true" /></span>
+                          <span>CEGIS + Z3 Subset Oracle</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><Code2 aria-hidden="true" /></span>
+                          <span>Ghost-Symbol Unification</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><GitBranch aria-hidden="true" /></span>
+                          <span>Isolated Fix PR Branch</span>
+                        </div>
+                        <div className="pl-chip-row">
+                          <span className="pl-chip-icon"><LockKeyhole aria-hidden="true" /></span>
+                          <span>Human Approve / Rollback</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pl-collab-footer">
+                    <span><strong>Fail-Closed Boundary:</strong> Direct push to protected main blocked</span>
+                    <span>Enter a URL or click Sandbox Demo</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Press / Standards Strip */}
+      <div className="pl-press-strip">
+        <div className="page-width pl-press-inner">
+          <div className="pl-press-logos" aria-label="Supported standards and integrations">
+            <span className="pl-press-logo">Microsoft Z3 SMT</span>
+            <span className="pl-press-logo">OWASP Top 10</span>
+            <span className="pl-press-logo">Cloudflare WAF</span>
+            <span className="pl-press-logo">GitHub PRs</span>
+            <span className="pl-press-logo">EU NIS 2 Workflow</span>
+            <span className="pl-press-logo">ISO/IEC 42001</span>
+          </div>
+          <span className="pl-press-caption">Engineered for transparent AppSec &amp; formal governance</span>
+        </div>
+      </div>
+
+      {/* 6-Card Asymmetric Bento Grid */}
+      <section className="pl-section pl-section-beige" id="capabilities">
+        <div className="page-width">
+          <div className="pl-section-header">
+            <span className="pl-kicker">UNIFIED PLATFORM</span>
+            <h2>Detection, verification, and protection in one place</h2>
+            <p>
+              Stop switching between noisy vulnerability spreadsheets, unverified AI chat fixes, and manual edge rules.
+            </p>
+          </div>
+
+          <div className="pl-bento-row-top">
+            <article className="pl-bento-card">
+              <div>
+                <h3>Live HTTP &amp; Dependency Inspection</h3>
+                <p>
+                  Detects missing HSTS/CSP, insecure cookies, wildcard CORS reflection, exposed .env/.git artifacts, and known vulnerable npm/PyPI dependencies.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-mini-row">
+                  <span>CWE-942 · Untrusted CORS Reflection</span>
+                  <span className="pl-status-green">Z3 UNSAT</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>CWE-693 · Missing Content-Security-Policy</span>
+                  <span className="severity-pill severity-medium">ADVISORY</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>CWE-200 · Passive Artifact Probe</span>
+                  <span className="severity-pill severity-low">EVIDENCE LOGGED</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="pl-bento-card">
+              <div>
+                <h3>SSRF &amp; Domain Gate</h3>
+                <p>
+                  Requires DNS TXT or .well-known ownership proof before scanning third-party origins and blocks internal/metadata IPs.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-mini-row">
+                  <span>169.254.169.254</span>
+                  <span className="severity-pill severity-critical">BLOCKED</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>_graystrike-verify</span>
+                  <span className="pl-status-green">VERIFIED</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="pl-bento-card">
+              <div>
+                <h3>CEGIS + Regression Checks</h3>
+                <p>
+                  Synthesizes surgical diffs in JS &amp; Python while rejecting fabricated helper functions and running regression checks.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-mini-row">
+                  <span>Ghost Identifiers</span>
+                  <span className="pl-status-green">REJECTED</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>Modeled CWE Fixes</span>
+                  <span className="pl-status-green">12/12 TESTED</span>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div className="pl-bento-row-bottom">
+            <article className="pl-bento-card">
+              <div>
+                <h3>1-Click Cloud WAF Shield</h3>
+                <p>
+                  Generate ready-to-paste Nginx directives or push live Cloudflare WAF custom rulesets when scoped credentials are configured.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-mini-row">
+                  <span>Cloudflare Ruleset API</span>
+                  <span className="pl-status-green">READY</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>Zero App Code Edits</span>
+                  <span className="pl-status-green">VIRTUAL PATCH</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="pl-bento-card">
+              <div>
+                <h3>Tenant-Isolated Human Gate</h3>
+                <p>
+                  Organization admins sign in via JWT to inspect evaluator quorum votes and approve or roll back remediation branches.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-mini-row">
+                  <span>Direct Main Merge</span>
+                  <span className="severity-pill severity-critical">LOCKED</span>
+                </div>
+                <div className="pl-mini-row">
+                  <span>Reviewer Attribution</span>
+                  <span className="pl-status-green">JWT BOUND</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="pl-bento-card">
+              <div>
+                <h3>Connects Across Your Stack</h3>
+                <p>
+                  Built cleanly around modern web deployments, PostgreSQL/SQLite persistence, Redis rate limiting, and GitHub workflows.
+                </p>
+              </div>
+              <div className="pl-bento-mock">
+                <div className="pl-tile-grid">
+                  <span className="pl-tile">GitHub PRs</span>
+                  <span className="pl-tile">Cloudflare</span>
+                  <span className="pl-tile">Nginx</span>
+                  <span className="pl-tile">FastAPI</span>
+                  <span className="pl-tile">PostgreSQL</span>
+                  <span className="pl-tile">Z3 SMT</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      {/* Dark Gradient Highlight Banner */}
+      <section className="pl-section">
+        <div className="page-width">
+          <div className="pl-highlight-box">
+            <div>
+              <span className="pl-badge-pill">ASSUME-GUARANTEE · CPL VECTOR CLOCKS</span>
+              <h2>Built for adversarial safety—even when targets fight back</h2>
+              <ul className="pl-check-list">
+                <li>
+                  <CheckCircle2 aria-hidden="true" />
+                  <span>Three sequential assurance layers constrain user intent, execution bounds, and Z3 tool sinks.</span>
+                </li>
+                <li>
+                  <CheckCircle2 aria-hidden="true" />
+                  <span>Causal Past Logic vector clocks prevent stale test approvals from merging modified code.</span>
+                </li>
+                <li>
+                  <CheckCircle2 aria-hidden="true" />
+                  <span>Unmodeled findings clearly stay labeled NOT_MODELED_IN_Z3 instead of faking formal proofs.</span>
+                </li>
+              </ul>
+              <Link to="/audit-console" className="pl-btn-primary pl-btn-lg">
+                Inspect Audit Console <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="pl-proof-panel">
+              <div className="pl-proof-metric">
+                <span>Engine &amp; API Test Suite</span>
+                <strong>175 PASSED</strong>
+              </div>
+              <div className="pl-proof-metric">
+                <span>Polyglot CEGIS Benchmark (E1)</span>
+                <strong>12 / 12 UNSAT</strong>
+              </div>
+              <div className="pl-proof-metric">
+                <span>Adversarial Control Plane (E2)</span>
+                <strong>40 / 40 BLOCKED</strong>
+              </div>
+              <div className="pl-proof-metric">
+                <span>Causal Recovery Completeness (E3)</span>
+                <strong>1.00 (RCR 0.0)</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive 3-Tab Switcher */}
+      <section className="pl-section pl-section-beige" id="workflow">
+        <div className="page-width">
+          <div className="pl-section-header">
+            <span className="pl-kicker">THREE WORKFLOWS · ONE ARCHITECTURE</span>
+            <h2>How teams run GrayStrike day to day</h2>
+          </div>
+
+          <div className="pl-switcher-tabs" role="tablist" aria-label="GrayStrike workflow modes">
+            {showcaseTabs.map((tab, idx) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === idx}
+                className={`pl-switcher-tab${activeTab === idx ? " pl-switcher-tab-active" : ""}`}
+                onClick={() => setActiveTab(idx)}
+              >
+                <span>{tab.step}</span>
+                {tab.label}
+              </button>
             ))}
           </div>
-          <div className="steps-reassurance"><ShieldCheck aria-hidden="true" /><span>See what changed and choose when to apply a fix.</span><a href="#trust">Our approach to trust <ArrowRight aria-hidden="true" /></a></div>
+
+          <div className="pl-switcher-body">
+            <div>
+              <h3>{currentTab.title}</h3>
+              <p>{currentTab.copy}</p>
+              {activeTab === 0 ? (
+                <button type="button" className="pl-btn-primary" onClick={triggerQuickDemo}>
+                  {currentTab.ctaLabel} <ArrowRight size={15} aria-hidden="true" />
+                </button>
+              ) : (
+                <Link to="/audit-console" className="pl-btn-primary">
+                  {currentTab.ctaLabel} <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+
+            <div className="pl-proof-panel">
+              {currentTab.metrics.map((m) => (
+                <div className="pl-proof-metric" key={m.label}>
+                  <span>{m.label}</span>
+                  <strong>{m.value}</strong>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
-      <section className="compliance-section section-pad" id="trust">
-        <div className="page-width compliance-layout">
-          <div className="compliance-copy">
-            <span className="section-kicker"><span /> TRUST, NOT JUST CHECKLISTS</span>
-            <h2>Make room for good security practice.</h2>
+      {/* 3 Dark Trust & Governance Cards */}
+      <section className="pl-section pl-section-dark" id="trust">
+        <div className="page-width">
+          <div className="pl-section-header">
+            <span className="pl-kicker">TRUST &amp; GOVERNANCE</span>
+            <h2>Security evidence designed for real review—not theater</h2>
             <p>
-              Standards like NIS 2 and ISO/IEC 42001 can help teams ask the right questions.
-              GrayStrike helps keep the day-to-day work visible, reviewable, and easier to explain.
+              GrayStrike records operational evidence to support EU NIS 2 and ISO/IEC 42001 practices without overclaiming automatic regulatory certification.
             </p>
-            <a href="#free-scan" className="text-link">Get to know GrayStrike <ArrowRight aria-hidden="true" /></a>
           </div>
-          <div className="compliance-details">
-            <article className="compliance-item">
-              <span className="compliance-icon"><BadgeCheck aria-hidden="true" /></span>
-              <div><span className="compliance-label">READINESS, MADE VISIBLE</span><h3>Know where you stand.</h3><p>Keep track of security issues and the steps your team takes to address them.</p></div>
-              <ArrowUpRight aria-hidden="true" className="compliance-arrow" />
+
+          <div className="pl-trust-grid">
+            <article className="pl-trust-card">
+              <span className="pl-trust-icon"><ShieldCheck aria-hidden="true" /></span>
+              <h3>Authorized Scope Only</h3>
+              <p>
+                Every live HTTP check requires verified domain ownership and validates redirect hops through SSRFGuard against private subnets.
+              </p>
             </article>
-            <article className="compliance-item">
-              <span className="compliance-icon"><HeartHandshake aria-hidden="true" /></span>
-              <div><span className="compliance-label">WORK THAT’S EASIER TO REVIEW</span><h3>Keep your team in the loop.</h3><p>Make findings and proposed fixes understandable to both technical and business teams.</p></div>
-              <ArrowUpRight aria-hidden="true" className="compliance-arrow" />
+            <article className="pl-trust-card">
+              <span className="pl-trust-icon"><FileCheck2 aria-hidden="true" /></span>
+              <h3>Persistent Evidence Trail</h3>
+              <p>
+                Findings, Z3 solver verdicts, evaluator quorum votes, and human sign-offs persist cleanly across PostgreSQL or SQLite restarts.
+              </p>
             </article>
-            <p className="compliance-caveat">GrayStrike supports security work; it does not itself certify compliance with a standard.</p>
+            <article className="pl-trust-card">
+              <span className="pl-trust-icon"><LockKeyhole aria-hidden="true" /></span>
+              <h3>Honest Formal Boundaries</h3>
+              <p>
+                Formal UNSAT proofs apply strictly to modeled invariants; non-modeled checks escalate cleanly for human review.
+              </p>
+            </article>
           </div>
         </div>
       </section>
 
-      <section className="closing-section" aria-label="Security, made a little easier">
-        <div className="page-width closing-layout">
-          <div className="closing-icon"><ShieldCheck aria-hidden="true" /></div>
-          <div className="closing-copy"><span>GOOD SECURITY IS WITHIN REACH</span><h2>Spend less time worrying.<br />Get back to what you do best.</h2></div>
-          <Button asChild className="button-blue closing-cta"><a href="#free-scan">Secure your business <ArrowRight aria-hidden="true" /></a></Button>
-          <span className="closing-mark" aria-hidden="true">GS<span>.</span></span>
-        </div>
-      </section>
-
-      <footer className="site-footer">
-        <div className="page-width footer-main">
-          <div className="footer-brand">
-            <a className="brand" href="#home">
-              <span className="brand-mark"><Shield aria-hidden="true" /></span>
-              <span>Gray<span className="brand-name-accent">Strike</span></span>
+      {/* Centered Pre-Footer CTA */}
+      <section className="pl-prefooter">
+        <div className="page-width">
+          <h2>Run your first verified posture check today</h2>
+          <p>Test your domain safely or explore the interactive Sandbox Demo and JWT Audit Console in minutes.</p>
+          <div className="pl-hero-cta-row" style={{ justifyContent: "center" }}>
+            <a href="#free-scan" className="pl-btn-primary pl-btn-lg">
+              Scan your website <ArrowRight size={16} aria-hidden="true" />
             </a>
-            <p>Security that looks after the details,<br />so you don’t have to.</p>
+            <Link to="/audit-console" className="pl-btn-outline-light">
+              Open Audit Console
+            </Link>
           </div>
-          <nav className="footer-nav" aria-label="Footer navigation">
-            <a href="#platform">Platform</a>
-            <a href="#why-graystrike">The problem</a>
-            <a href="#how-it-works">How it works</a>
-            <a href="#trust">Trust &amp; compliance</a>
-            <Link to="/audit-console">Audit Console</Link>
-          </nav>
-          <a href="#free-scan" className="footer-contact">Start securing <ArrowUpRight aria-hidden="true" /></a>
         </div>
-        <div className="page-width footer-bottom">
-          <span>© 2026 GrayStrike. All rights reserved.</span>
-          <span className="footer-note"><ShieldCheck aria-hidden="true" /> Security, without the busywork.</span>
-          <a href="#home">Back to top <ArrowUpRight aria-hidden="true" /></a>
+      </section>
+
+      {/* Pennylane Dark Multi-Column Footer */}
+      <footer className="pl-footer">
+        <div className="page-width">
+          <div className="pl-footer-grid">
+            <div>
+              <a className="pl-brand" href="#home" aria-label="GrayStrike">
+                <span className="pl-brand-icon">
+                  <span className="pl-brand-inner">
+                    <Shield aria-hidden="true" />
+                  </span>
+                </span>
+                <span>GrayStrike</span>
+              </a>
+              <p style={{ marginTop: "14px", fontSize: "13px", lineHeight: 1.65, color: "oklch(1 0 0 / 76%)", maxWidth: "240px" }}>
+                Autonomous application security, verifiable code remediation, and 1-Click edge protection.
+              </p>
+            </div>
+
+            <div className="pl-footer-col">
+              <h4>Platform</h4>
+              <ul>
+                <li><a href="#platform">Live URL Check</a></li>
+                <li><a href="#capabilities">CEGIS + Z3 Engine</a></li>
+                <li><a href="#capabilities">1-Click Cloud Shield</a></li>
+                <li><a href="#workflow">Workflow Switcher</a></li>
+              </ul>
+            </div>
+
+            <div className="pl-footer-col">
+              <h4>Teams</h4>
+              <ul>
+                <li><a href="#platform" onClick={() => setPersona("business")}>For Businesses</a></li>
+                <li><a href="#platform" onClick={() => setPersona("engineering")}>For Engineering</a></li>
+                <li><Link to="/audit-console">Audit Console</Link></li>
+              </ul>
+            </div>
+
+            <div className="pl-footer-col">
+              <h4>Governance</h4>
+              <ul>
+                <li><a href="#trust">Domain Verification</a></li>
+                <li><a href="#trust">SSRF Protection</a></li>
+                <li><a href="#trust">NIS 2 &amp; ISO 42001</a></li>
+              </ul>
+            </div>
+
+            <div className="pl-footer-col">
+              <h4>Open Source</h4>
+              <ul>
+                <li><a href="https://github.com/Anasraja66/graystrike" target="_blank" rel="noreferrer">GitHub Repository</a></li>
+                <li><a href="#free-scan">Run Sandbox Demo</a></li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="pl-footer-bottom">
+            <span>© 2026 GrayStrike · Anas Technology Ltd.</span>
+            <span>GrayStrike supports operational security workflows; it does not itself certify regulatory compliance.</span>
+          </div>
         </div>
       </footer>
     </main>

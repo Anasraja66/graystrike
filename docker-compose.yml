@@ -78,23 +78,22 @@ services:
         condition: service_healthy
     command: celery -A app.worker.celery_app worker --loglevel=info
 
-  # Next.js Frontend
+  # GrayStrike Web UI (TanStack Start / Vite)
   frontend:
     build:
-      context: ./frontend
+      context: ./web
       dockerfile: ../docker/Dockerfile.frontend
-    container_name: apt_frontend
+    container_name: graystrike_web
     ports:
-      - "3000:3000"
+      - "5174:5174"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
-      - NEXT_PUBLIC_WS_URL=ws://localhost:8000
+      - VITE_API_BASE_URL=http://localhost:8000
     volumes:
-      - ./frontend:/app
+      - ./web:/app
       - /app/node_modules
     depends_on:
       - api
-    command: npm run dev
+    command: pnpm run dev --host 0.0.0.0 --port 5174
 
 volumes:
   postgres_data:

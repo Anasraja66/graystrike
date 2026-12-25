@@ -36,7 +36,7 @@ cd backend
 PYTHONPATH=.. uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-### 2. Primary Web UI & Audit Console Setup (`web/`)
+### 2. Web UI & Audit Console Setup (`web/`)
 ```bash
 cd ../web
 pnpm install
@@ -44,21 +44,18 @@ pnpm run dev --port 5174
 ```
 Open [http://localhost:5174](http://localhost:5174) (Audit Console at `/audit-console`).
 
-*(Legacy Next.js dashboard remains in `frontend/` for `docker-compose.yml` port `3000` compatibility.)*
-
 ---
 
 ## 🏛️ System Architecture
 
 ```
 graystrike/
-├── web/               # Primary TanStack Start / Vite Landing UI & JWT Audit Console
+├── web/               # TanStack Start / Vite Enterprise Landing UI & JWT Audit Console
 ├── backend/           # FastAPI, Z3 SMT, CEGIS, CPL, Persistence, Auth/RBAC
 │   ├── app/api/       # REST endpoints (/api/v1/audit, /api/v1/auth, /api/v1/github)
 │   ├── app/models/    # Relational Database Models
 │   └── app/services/  # Core Engines (SSRFGuard, DomainVerification, CEGIS, StateRecovery)
 ├── benchmark/         # Reproducible evaluation & adversarial ablation suite (`run_paper_experiments.py`)
-├── frontend/          # Legacy Next.js 14 Dashboard (docker-compose)
 ├── ai_engine/         # Multi-Agent Offensive Pipeline
 └── docker/            # Production Container Configs
 ```
