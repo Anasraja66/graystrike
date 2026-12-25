@@ -1,0 +1,921 @@
+@import "tailwindcss";
+
+:root {
+  --bg-page: #ffffff;
+  --bg-sand: #f8f6f2;
+  --bg-mint-soft: #ecfaf2;
+  --teal-deep: #042b27;
+  --teal-dark: #063d37;
+  --teal-mid: #0f564e;
+  --emerald: #00bd57;
+  --emerald-hover: #00a84d;
+  --emerald-text: #04783a;
+  --ink-primary: #092c28;
+  --ink-secondary: #3b5551;
+  --ink-muted: #5b726e;
+  --border-subtle: #dde7e4;
+  --red-soft: #fef2f2;
+  --red-text: #b91c1c;
+  --amber-soft: #fffbeb;
+  --amber-text: #b45309;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border-subtle);
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-sans), "Manrope", system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--emerald);
+  outline-offset: 2px;
+}
+
+.gs-container {
+  width: min(1200px, calc(100% - 48px));
+  margin-inline: auto;
+}
+
+/* =========================================================
+   CLEAN TOP NAVIGATION BAR
+   ========================================================= */
+.gs-header-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  padding: 14px 0 8px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 72%, rgba(255, 255, 255, 0));
+}
+
+.gs-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 13px 22px;
+  border-radius: 16px;
+  background: var(--teal-dark);
+  color: #ffffff;
+  box-shadow: 0 14px 32px rgba(4, 43, 39, 0.14);
+}
+
+.gs-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.gs-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 189, 87, 0.16);
+  color: var(--emerald);
+}
+
+.gs-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.gs-nav-links a:hover {
+  color: var(--emerald);
+}
+
+.gs-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 0;
+  padding: 11px 18px;
+  transition: transform 140ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+
+.gs-btn:active {
+  transform: translateY(1px);
+}
+
+.gs-btn-primary {
+  background: var(--emerald);
+  color: var(--teal-deep);
+}
+
+.gs-btn-primary:hover {
+  background: var(--emerald-hover);
+}
+
+.gs-btn-primary:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.gs-btn-dark-outline {
+  background: transparent;
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+}
+
+.gs-btn-dark-outline:hover {
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
+.gs-btn-light-outline {
+  background: #ffffff;
+  color: var(--teal-dark);
+  border: 1.5px solid var(--border-subtle);
+}
+
+.gs-btn-light-outline:hover {
+  border-color: var(--teal-dark);
+}
+
+/* =========================================================
+   HERO + STUDIO LAPTOP & INTERACTIVE SCANNER PANEL
+   ========================================================= */
+.gs-hero {
+  padding: 46px 0 68px;
+}
+
+.gs-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: 48px;
+}
+
+.gs-eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--bg-mint-soft);
+  color: var(--teal-dark);
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 18px;
+}
+
+.gs-eyebrow-pill svg {
+  width: 15px;
+  height: 15px;
+  color: var(--emerald-text);
+}
+
+.gs-hero-title {
+  margin: 0;
+  font-size: clamp(36px, 4.3vw, 56px);
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--teal-deep);
+}
+
+.gs-hero-accent {
+  color: var(--emerald-text);
+}
+
+.gs-hero-sub {
+  margin: 18px 0 0;
+  font-size: 18.5px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+  max-width: 540px;
+}
+
+.gs-scan-form {
+  margin-top: 26px;
+  max-width: 550px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gs-scan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.gs-input-box {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-subtle);
+  background: #ffffff;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.gs-input-box:focus-within {
+  border-color: var(--teal-dark);
+  box-shadow: 0 0 0 4px rgba(0, 189, 87, 0.16);
+}
+
+.gs-input-box svg {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.gs-input-box input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--teal-deep);
+}
+
+.gs-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.gs-text-link {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--teal-dark);
+  border-bottom: 1.5px solid var(--teal-dark);
+  padding-bottom: 1px;
+}
+
+.gs-trust-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.gs-trust-inline span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gs-trust-inline svg {
+  width: 16px;
+  height: 16px;
+  color: var(--emerald-text);
+}
+
+.gs-feedback {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--amber-text);
+}
+
+.gs-feedback-ok {
+  color: var(--emerald-text);
+}
+
+/* Right Studio Showcase Card */
+.gs-showcase-frame {
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  box-shadow: 0 28px 64px rgba(4, 43, 39, 0.12);
+}
+
+.gs-showcase-photo-wrap {
+  position: relative;
+  background: #ffffff;
+}
+
+.gs-showcase-photo {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+
+.gs-showcase-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: var(--bg-sand);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.gs-showcase-caption strong {
+  color: var(--teal-deep);
+}
+
+/* Interactive Scan Result Card */
+.gs-report-card {
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sand);
+  box-shadow: 0 24px 56px rgba(4, 43, 39, 0.14);
+}
+
+.gs-report-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--teal-dark);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.gs-report-body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.gs-score-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+}
+
+.gs-score-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.gs-score-badge {
+  min-width: 66px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  text-align: center;
+  font-family: var(--font-mono), monospace;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.gs-score-badge small {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.gs-score-green {
+  background: var(--bg-mint-soft);
+  color: var(--teal-dark);
+  border: 1px solid #8ee0b0;
+}
+
+.gs-score-amber {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid #fcd34d;
+}
+
+.gs-score-red {
+  background: var(--red-soft);
+  color: var(--red-text);
+  border: 1px solid #fca5a5;
+}
+
+.gs-score-meta strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--teal-deep);
+}
+
+.gs-score-meta span {
+  display: block;
+  font-size: 13.5px;
+  color: var(--ink-muted);
+}
+
+.gs-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gs-btn-sm {
+  padding: 8px 13px;
+  font-size: 13.5px;
+  border-radius: 8px;
+}
+
+.gs-finding-item {
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gs-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gs-pill-red {
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.gs-pill-amber {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.gs-pill-green {
+  background: var(--bg-mint-soft);
+  color: var(--emerald-text);
+}
+
+.gs-finding-item h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--teal-deep);
+}
+
+.gs-finding-item p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.gs-code-snippet {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--teal-deep);
+  color: #e6faf0;
+  font-family: var(--font-mono), monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* =========================================================
+   REDESIGNED SECOND CARD: LIVE CYBER DEFENSE VISUAL FLOW
+   ========================================================= */
+.gs-defense-section {
+  padding: 20px 0 76px;
+}
+
+.gs-defense-card {
+  border-radius: 26px;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--teal-deep) 0%, var(--teal-dark) 100%);
+  color: #ffffff;
+  display: grid;
+  grid-template-columns: 1fr 1.08fr;
+  align-items: stretch;
+  box-shadow: 0 26px 64px rgba(4, 43, 39, 0.16);
+}
+
+.gs-defense-copy {
+  padding: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+}
+
+.gs-kicker-light {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(0, 189, 87, 0.16);
+  color: var(--emerald);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  width: fit-content;
+}
+
+.gs-defense-copy h2 {
+  margin: 0;
+  font-size: clamp(28px, 3vw, 38px);
+  line-height: 1.18;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.gs-defense-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gs-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 15px 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.gs-step-num {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--emerald);
+  color: var(--teal-deep);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 15px;
+  flex: none;
+}
+
+.gs-step-item strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.gs-step-item span {
+  display: block;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.gs-defense-art-pane {
+  position: relative;
+  min-height: 380px;
+  background: #042521;
+}
+
+.gs-defense-art-pane img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gs-defense-badge {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  right: 20px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: rgba(4, 43, 39, 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 189, 87, 0.35);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.gs-defense-badge strong {
+  color: var(--emerald);
+}
+
+/* =========================================================
+   6 FEATURE CARDS WITH CLEAR LARGE TEXT & SUBTLE ARTWORK
+   ========================================================= */
+.gs-bento-section {
+  padding: 84px 0;
+  background: var(--bg-sand);
+}
+
+.gs-section-head {
+  max-width: 720px;
+  margin-bottom: 42px;
+}
+
+.gs-kicker-dark {
+  display: inline-block;
+  margin-bottom: 10px;
+  font-family: var(--font-mono), monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--emerald-text);
+}
+
+.gs-section-head h2 {
+  margin: 0;
+  font-size: clamp(28px, 3.4vw, 44px);
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--teal-deep);
+}
+
+.gs-section-head p {
+  margin: 12px 0 0;
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+
+.gs-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.gs-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 30px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  box-shadow: 0 8px 26px rgba(4, 43, 39, 0.04);
+  transition: transform 170ms ease, box-shadow 170ms ease;
+}
+
+.gs-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 36px rgba(4, 43, 39, 0.09);
+}
+
+.gs-card-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: right bottom;
+  opacity: 0.85;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.gs-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.14) 70%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gs-card > *:not(.gs-card-bg) {
+  position: relative;
+  z-index: 2;
+}
+
+.gs-card h3 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  line-height: 1.3;
+  font-weight: 800;
+  color: var(--teal-deep);
+}
+
+.gs-card p {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.62;
+  color: var(--ink-secondary);
+}
+
+.gs-card-status {
+  border-radius: 14px;
+  padding: 14px;
+  background: rgba(248, 246, 242, 0.88);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gs-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border-subtle);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+/* =========================================================
+   PRE-FOOTER & FOOTER + CONSOLE PAGE
+   ========================================================= */
+.gs-prefooter {
+  padding: 80px 0;
+  text-align: center;
+  background: #ffffff;
+}
+
+.gs-prefooter h2 {
+  margin: 0 auto 14px;
+  max-width: 660px;
+  font-size: clamp(28px, 3.4vw, 44px);
+  line-height: 1.15;
+  font-weight: 800;
+  color: var(--teal-deep);
+}
+
+.gs-prefooter p {
+  margin: 0 auto 28px;
+  max-width: 560px;
+  font-size: 18px;
+  color: var(--ink-secondary);
+}
+
+.gs-footer {
+  background: var(--teal-dark);
+  color: #ffffff;
+  padding: 56px 0 32px;
+}
+
+.gs-footer-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 32px;
+  padding-bottom: 32px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.gs-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gs-footer-links a:hover {
+  color: var(--emerald);
+}
+
+.gs-footer-bottom {
+  padding-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+/* Audit Console Route Styles */
+.gs-console-shell {
+  min-height: calc(100vh - 88px);
+  padding: 44px 0 80px;
+  background: var(--bg-sand);
+}
+
+.gs-console-panel {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.gs-console-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.gs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.gs-field input {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  font-size: 15px;
+  color: var(--teal-deep);
+}
+
+@media (max-width: 980px) {
+  .gs-hero-grid,
+  .gs-defense-card,
+  .gs-cards-grid,
+  .gs-console-grid {
+    grid-template-columns: 1fr;
+  }
+  .gs-nav-links {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .gs-container {
+    width: calc(100% - 28px);
+  }
+  .gs-scan-row {
+    grid-template-columns: 1fr;
+  }
+  .gs-defense-copy {
+    padding: 28px;
+  }
+}
