@@ -878,38 +878,140 @@ export default function GrayStrikeLanding() {
         </div>
       </section>
 
-      {/* Clean Minimal Business Footer */}
+      {/* Pennylane-Style Multi-Column Dark Footer */}
       <footer className="gs-footer">
         <div className="gs-container">
-          <div className="gs-footer-top">
+          <div className="gs-footer-brand-row">
+            <Link className="gs-brand" href="/">
+              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
+                <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
+                <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
+              </svg>
+              <span>graystrike</span>
+            </Link>
+
+            <a
+              href="https://github.com/Anasraja66/graystrike"
+              target="_blank"
+              rel="noreferrer"
+              className="gs-footer-social"
+              aria-label="GrayStrike GitHub"
+            >
+              GH
+            </a>
+
+            <button
+              type="button"
+              className="gs-region-pill"
+              style={{ display: "inline-flex" }}
+              onClick={() => setRegion((r) => (r === "UK" ? "EU" : "UK"))}
+            >
+              {region === "UK" ? (
+                <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" style={{ borderRadius: "2px", flexShrink: 0 }}>
+                  <rect width="20" height="14" fill="#012169" />
+                  <path d="M0 0L20 14M20 0L0 14" stroke="#ffffff" strokeWidth="2.4" />
+                  <path d="M0 0L20 14M20 0L0 14" stroke="#C8102E" strokeWidth="1.2" />
+                  <path d="M10 0V14M0 7H20" stroke="#ffffff" strokeWidth="3.8" />
+                  <path d="M10 0V14M0 7H20" stroke="#C8102E" strokeWidth="2.2" />
+                </svg>
+              ) : (
+                <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" style={{ borderRadius: "2px", flexShrink: 0 }}>
+                  <rect width="20" height="14" fill="#003399" />
+                  <circle cx="10" cy="7" r="4" fill="none" stroke="#FFCC00" strokeWidth="1.3" strokeDasharray="1.2 1.8" />
+                </svg>
+              )}
+              <span>{region === "UK" ? "United Kingdom" : "European Union"}</span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="gs-footer-grid">
             <div>
-              <Link className="gs-brand" href="/">
-                <span className="gs-brand-mark">
-                  <Shield size={18} aria-hidden="true" />
-                </span>
-                <span>GrayStrike</span>
-              </Link>
-              <p style={{ marginTop: "10px", fontSize: "15px", color: "rgba(255,255,255,0.78)", maxWidth: "340px" }}>
-                Plain-English website security, 1-click cloud protection, and Cyber Essentials audit reports.
+              <div className="gs-footer-stars" aria-label="5 out of 5 trust rating">
+                {[0, 1, 2, 3, 4].map((idx) => (
+                  <svg key={idx} width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M10 1.5l2.55 5.17 5.7.83-4.12 4.02.97 5.68L10 14.52l-5.1 2.68.97-5.68L1.75 7.5l5.7-.83L10 1.5z" />
+                  </svg>
+                ))}
+              </div>
+              <p style={{ marginTop: "10px", fontSize: "13.5px", color: "rgba(255,255,255,0.72)", lineHeight: 1.5 }}>
+                Built for business clarity &amp; safe remediation
               </p>
             </div>
 
-            <div className="gs-footer-links">
-              <a href="#scan-input">Check Website</a>
-              <a href="#protection">Threat Defense</a>
-              <a href="#features">Features</a>
-              <Link href="/audit-console">Team Approvals</Link>
-              <a href="https://github.com/Anasraja66/graystrike" target="_blank" rel="noreferrer">
-                GitHub
-              </a>
+            <div className="gs-footer-col">
+              <h4>For businesses</h4>
+              <ul>
+                <li><a href="#scan-input">Website Health Check</a></li>
+                <li><a href="#protection">1-Click Cloud Shield</a></li>
+                <li><a href="#features">Cyber Essentials PDF</a></li>
+                <li><a href="#scan-input" onClick={handleRunDemo}>Try Instant Demo</a></li>
+              </ul>
+            </div>
+
+            <div className="gs-footer-col">
+              <h4>For security teams</h4>
+              <ul>
+                <li><Link href="/audit-console">Team Approvals</Link></li>
+                <li><Link href="/audit-console">Audit Telemetry</Link></li>
+                <li><a href="#features">Ownership Verification</a></li>
+                <li><a href="#protection">Edge Threat Defense</a></li>
+              </ul>
+            </div>
+
+            <div className="gs-footer-col">
+              <h4>Resources</h4>
+              <ul>
+                <li><a href="#protection">How GrayStrike Works</a></li>
+                <li><a href="#features">Security Cards</a></li>
+                <li><a href="https://github.com/Anasraja66/graystrike" target="_blank" rel="noreferrer">GitHub Repository</a></li>
+              </ul>
+            </div>
+
+            <div className="gs-footer-col">
+              <h4>Governance</h4>
+              <ul>
+                <li><a href="#features">Scope &amp; Ownership</a></li>
+                <li><a href="#protection">Zero Silent Edits</a></li>
+                <li><Link href="/audit-console">Signed Audit Receipts</Link></li>
+              </ul>
+            </div>
+
+            <div className="gs-footer-col">
+              <h4>Company</h4>
+              <ul>
+                <li><a href="#scan-input">Anas Technology Ltd</a></li>
+                <li><Link href="/audit-console">Reviewer Sign In</Link></li>
+                <li><a href="#features">UK &amp; EU Readiness</a></li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="gs-footer-badges">
+            <div className="gs-trust-seal-dark">
+              <Shield size={24} color="#00eb6e" aria-hidden="true" />
+              <div>
+                <strong>UK Cyber Essentials</strong>
+                <span>Evidence Pack Ready</span>
+              </div>
+            </div>
+
+            <div className="gs-trust-seal-light">
+              <CheckCircle2 size={18} color="#04783a" aria-hidden="true" />
+              <span>EU NIS 2 Workflow Ready</span>
             </div>
           </div>
 
           <div className="gs-footer-bottom">
-            <span>© 2026 GrayStrike · Anas Technology Ltd.</span>
-            <span>
-              GrayStrike provides automated security evidence to support UK Cyber Essentials preparation; formal certification requires an accredited assessor.
-            </span>
+            <span>© GrayStrike, 2026.</span>
+            <div className="gs-footer-legal-links">
+              <a href="#features">Scope Policy</a>
+              <a href="#protection">Security</a>
+              <Link href="/audit-console">Trust &amp; Approvals</Link>
+              <a href="https://github.com/Anasraja66/graystrike" target="_blank" rel="noreferrer">GitHub</a>
+            </div>
+            <span>GrayStrike supports security workflows and does not itself certify regulatory compliance.</span>
           </div>
         </div>
       </footer>
