@@ -739,8 +739,8 @@ export default function GrayStrikeLanding() {
                 <div className="gs-showcase-photo-wrap">
                   <img
                     className="gs-showcase-photo"
-                    src="/images/hero-dashboard-mockup.jpg"
-                    alt="GrayStrike Security Score dashboard on laptop with Protection Active mobile status"
+                    src="/images/hero-laptop-showcase.jpg"
+                    alt="GrayStrike website security score dashboard on laptop, mobile alerts, and verified security pass card"
                   />
                 </div>
                 <div className="gs-showcase-caption">
@@ -792,14 +792,23 @@ export default function GrayStrikeLanding() {
 
             <div className="gs-defense-art-pane">
               <img
-                src="/images/cyber-defense-visual.jpg"
-                alt="Cyber defense barrier deflecting external attack probes away from protected website and database nodes"
+                src="/images/darkweb-ops-real.jpg"
+                alt="Real-life cybersecurity specialist blocking dark-web attack probes with GrayStrike protection"
               />
+              <div className="gs-defense-scrim" aria-hidden="true" />
+              <div className="gs-threat-alert-pill">
+                <span>Dark-Web Threat Probe Detected</span>
+              </div>
               <div className="gs-defense-badge">
-                <span>
-                  <strong>Active Barrier:</strong> Blocks probes &amp; automated exploits
-                </span>
-                <span>Zero silent changes to your live code</span>
+                <div className="gs-defense-badge-top">
+                  <span>
+                    <strong>GrayStrike Solution Active:</strong> Attack Blocked in Real Time
+                  </span>
+                  <span className="gs-pill gs-pill-green">Website Protected 24/7</span>
+                </div>
+                <p>
+                  GrayStrike stops leaked-credential logins, brute-force bots, and exploit probes at your cloud edge—before hackers reach customer data.
+                </p>
               </div>
             </div>
           </div>
