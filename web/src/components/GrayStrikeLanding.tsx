@@ -739,8 +739,8 @@ export default function GrayStrikeLanding() {
                 <div className="gs-showcase-photo-wrap">
                   <img
                     className="gs-showcase-photo"
-                    src="/images/hero-laptop-showcase.jpg"
-                    alt="GrayStrike website security score dashboard on laptop, mobile alerts, and verified security pass card"
+                    src="/images/hero-dashboard-mockup.jpg"
+                    alt="GrayStrike Security Score dashboard on laptop with Protection Active mobile status"
                   />
                 </div>
                 <div className="gs-showcase-caption">
