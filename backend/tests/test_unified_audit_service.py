@@ -742,3 +742,72 @@ def test_before_after_rescans_comparison_and_demo_banner_pdf():
     )
     assert pdf_resp.status_code == 200
     assert pdf_resp.content.startswith(b"%PDF")
+
+
+def test_team_fix_request_endpoint_and_tenant_isolation():
+    from backend.app.services.persistence_store import persistence_store
+    from backend.app.main import app
+
+    audit_telemetry_store.reset()
+    persistence_store.clear_all_team_requests()
+    service = UnifiedAuditService()
+
+    with TestClient(app) as client:
+        # Org A owner
+        reg_a = client.post(
+            "/api/v1/auth/register",
+            json={"email": "owner-a@teamfix.co.uk", "password": "StrongPassword123!", "full_name": "Owner A", "org_name": "Org A"},
+        )
+        tok_a = reg_a.json()["access_token"] if reg_a.status_code == 201 else client.post(
+            "/api/v1/auth/login", data={"username": "owner-a@teamfix.co.uk", "password": "StrongPassword123!"}
+        ).json()["access_token"]
+
+        # Org B owner
+        reg_b = client.post(
+            "/api/v1/auth/register",
+            json={"email": "owner-b@teamfix.co.uk", "password": "StrongPassword123!", "full_name": "Owner B", "org_name": "Org B"},
+        )
+        tok_b = reg_b.json()["access_token"] if reg_b.status_code == 201 else client.post(
+            "/api/v1/auth/login", data={"username": "owner-b@teamfix.co.uk", "password": "StrongPassword123!"}
+        ).json()["access_token"]
+
+        # Org A creates a sandbox audit
+        audit_resp = client.post(
+            "/api/v1/audit/run-url-audit",
+            headers={"Authorization": f"Bearer {tok_a}"},
+            json={"target_url": "https://client-site.co.uk", "scan_mode": "demo", "user_role": "owner"},
+        )
+        assert audit_resp.status_code == 200
+        audit_id = audit_resp.json()["audit_id"]
+
+        # Org B cannot hijack Org A's audit into a team request
+        cross_org = client.post(
+            f"/api/v1/audit/{audit_id}/team-request",
+            headers={"Authorization": f"Bearer {tok_b}"},
+            json={"target_domain": "client-site.co.uk", "security_score": 44, "preferred_channel": "whatsapp", "contact_handle": "+447700900123"},
+        )
+        assert cross_org.status_code == 403
+
+        # Org A submits valid Team Fix ticket
+        ok_ticket = client.post(
+            f"/api/v1/audit/{audit_id}/team-request",
+            headers={"Authorization": f"Bearer {tok_a}"},
+            json={
+                "target_domain": "client-site.co.uk",
+                "security_score": 44,
+                "findings_count": 3,
+                "preferred_channel": "whatsapp",
+                "contact_handle": "+447700900123",
+                "notes": "Please harden CORS and headers.",
+                "open_cwes": ["CWE-89", "CWE-942"],
+            },
+        )
+        assert ok_ticket.status_code == 200
+        body = ok_ticket.json()
+        assert body["status"] == "REQUESTED"
+        assert body["request_id"].startswith("req_")
+        assert "client-site.co.uk" in body["handoff_summary"]
+
+        list_a = client.get("/api/v1/audit/team-requests", headers={"Authorization": f"Bearer {tok_a}"})
+        assert list_a.status_code == 200
+        assert any(r["request_id"] == body["request_id"] for r in list_a.json()["requests"])

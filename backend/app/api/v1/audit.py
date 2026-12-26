@@ -2,6 +2,8 @@ import hashlib
 import html
 import json
 import re
+import time
+import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -17,6 +19,7 @@ from backend.app.services.audit_telemetry_store import (
 from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
+from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
 
@@ -85,6 +88,16 @@ async def require_authenticated_reviewer(
 class AuditDecisionRequest(BaseModel):
     decision: str = Field(..., description="approve or rollback")
     reviewer: Optional[str] = Field(None, description="Display note (overridden by verified JWT identity)")
+
+
+class TeamRemediationRequest(BaseModel):
+    target_domain: str = Field(..., min_length=1, description="Audited domain needing team remediation")
+    security_score: int = Field(0, ge=0, le=100, description="Observed security score")
+    findings_count: int = Field(0, ge=0, description="Number of flagged findings")
+    preferred_channel: Literal["whatsapp", "email", "call"] = "email"
+    contact_handle: str = Field(..., min_length=3, max_length=255, description="Email, WhatsApp, or phone")
+    notes: Optional[str] = Field(None, max_length=1000, description="Optional context from the business owner")
+    open_cwes: List[str] = Field(default_factory=list, description="Unresolved CWE codes attached to the ticket")
 
 
 class DomainVerifyRequest(BaseModel):
@@ -354,6 +367,67 @@ async def record_audit_decision(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
     return updated
+
+
+@router.get("/team-requests")
+async def list_team_requests(
+    limit: int = 20,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Lists tenant-scoped Done-For-You GrayStrike security team remediation tickets."""
+    requests = persistence_store.get_team_requests(owner_org_id=actor["org_id"], limit=limit)
+    return {
+        "count": len(requests),
+        "org_id": actor["org_id"],
+        "requests": requests,
+    }
+
+
+@router.post("/{audit_id}/team-request")
+async def submit_team_fix_request(
+    audit_id: str,
+    payload: TeamRemediationRequest,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Creates a persisted GrayStrike Security Team remediation request pre-attached with scan telemetry."""
+    clean_domain = payload.target_domain.strip()
+    clean_contact = payload.contact_handle.strip()
+    if not clean_domain or not clean_contact:
+        raise HTTPException(status_code=400, detail="Target domain and contact details are required.")
+
+    req_id = f"req_{uuid.uuid4().hex[:10]}"
+    record = {
+        "request_id": req_id,
+        "audit_id": audit_id,
+        "owner_org_id": actor["org_id"],
+        "requester_email": actor["email"],
+        "target_domain": clean_domain,
+        "security_score": payload.security_score,
+        "findings_count": payload.findings_count,
+        "preferred_channel": payload.preferred_channel,
+        "contact_handle": clean_contact,
+        "notes": (payload.notes or "").strip(),
+        "open_cwes": payload.open_cwes[:15],
+        "status": "REQUESTED",
+        "created_at": time.time(),
+        "handoff_summary": (
+            f"GrayStrike Fix Request ({req_id}) | Domain: {clean_domain} | Score: {payload.security_score}/100 | "
+            f"Issues: {', '.join(payload.open_cwes[:8]) or f'{payload.findings_count} findings'} | "
+            f"Reply via {payload.preferred_channel.upper()}: {clean_contact}"
+        ),
+    }
+    allow_public = actor["role"] in ORG_ADMIN_ROLES
+    try:
+        saved = persistence_store.create_team_request(
+            request_record=record,
+            owner_org_id=actor["org_id"],
+            allow_public=allow_public,
+        )
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+    if not saved:
+        raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
+    return saved
 
 
 @router.get("/health")

@@ -360,8 +360,8 @@ export default function GrayStrikeLanding() {
                 <div className="gs-step-item">
                   <span className="gs-step-num">3</span>
                   <div>
-                    <strong>Team Review &amp; Audit Proof</strong>
-                    <span>Your team approves clean code fixes and downloads PDF evidence ready for Cyber Essentials.</span>
+                    <strong>Fix Yourself or Connect Our Team</strong>
+                    <span>Follow clear copy-paste fixes with Cyber Essentials PDF proof, or hand the report straight to GrayStrike engineers.</span>
                   </div>
                 </div>
               </div>

@@ -66,6 +66,7 @@ type AuditComparison = {
 };
 
 type AuditResult = {
+  audit_id?: string;
   status: string;
   scan_mode?: string;
   target_url: string;
@@ -84,6 +85,19 @@ type AuditResult = {
   };
   domain_verification?: { verified?: boolean; method?: string };
   findings: AuditFinding[];
+};
+
+type TeamFixTicket = {
+  request_id: string;
+  audit_id: string;
+  target_domain: string;
+  security_score: number;
+  findings_count: number;
+  preferred_channel: string;
+  contact_handle: string;
+  status: string;
+  handoff_summary: string;
+  created_at?: number;
 };
 
 type AuditLogRecord = {
@@ -196,10 +210,18 @@ export default function DashboardWorkspace() {
   const [osvVer, setOsvVer] = useState("4.17.15");
   const [osvResult, setOsvResult] = useState<Record<string, unknown> | null>(null);
 
-  // Approvals & Swarm state
+  // Approvals, Team Help & Swarm state
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [swarmData, setSwarmData] = useState<Record<string, unknown> | null>(null);
+  const [teamRequests, setTeamRequests] = useState<TeamFixTicket[]>([]);
+  const [teamFormOpen, setTeamFormOpen] = useState(false);
+  const [teamChannel, setTeamChannel] = useState<"whatsapp" | "email" | "call">("whatsapp");
+  const [teamContact, setTeamContact] = useState("");
+  const [teamNotes, setTeamNotes] = useState("");
+  const [teamSubmitting, setTeamSubmitting] = useState(false);
+  const [teamTicketResult, setTeamTicketResult] = useState<TeamFixTicket | null>(null);
+  const [teamError, setTeamError] = useState("");
 
   const handleSignOut = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -226,6 +248,13 @@ export default function DashboardWorkspace() {
         const data = await res.json();
         setLogs(Array.isArray(data.logs) ? data.logs : []);
       }
+      const trRes = await fetch(`${API_BASE}/api/v1/audit/team-requests?limit=20`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (trRes.ok) {
+        const trData = await trRes.json();
+        setTeamRequests(Array.isArray(trData.requests) ? trData.requests : []);
+      }
     } finally {
       setLogsLoading(false);
     }
@@ -238,6 +267,8 @@ export default function DashboardWorkspace() {
     setScanUrl(normalized);
     setScanLoading(true);
     setChallenge(null);
+    setTeamTicketResult(null);
+    setTeamError("");
     setScanStatusMsg(
       mode === "demo"
         ? "Running sandbox security audit..."
@@ -318,6 +349,7 @@ export default function DashboardWorkspace() {
           if (r.ok) {
             const me = (await r.json()) as AuthUser;
             setUser(me);
+            setTeamContact((prev) => prev || me.email || "");
             window.sessionStorage.setItem(USER_KEY, JSON.stringify(me));
           }
         })
@@ -394,6 +426,51 @@ export default function DashboardWorkspace() {
       setTimeout(() => setCopiedId((prev) => (prev === id ? "" : prev)), 2000);
     } catch {
       // fallback no-op
+    }
+  }
+
+  async function handleTeamRequestSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!auditResult?.audit_id) {
+      setTeamError("Run a scan first so we can attach your report to the team request.");
+      return;
+    }
+    const cleanContact = (teamContact || user?.email || "").trim();
+    if (cleanContact.length < 3) {
+      setTeamError("Enter your WhatsApp number, email, or phone so our team can reach you.");
+      return;
+    }
+    setTeamSubmitting(true);
+    setTeamError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/${auditResult.audit_id}/team-request`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          target_domain: auditResult.target_domain,
+          security_score: auditResult.security_score ?? 85,
+          findings_count: auditResult.findings_count ?? 0,
+          preferred_channel: teamChannel,
+          contact_handle: cleanContact,
+          notes: teamNotes.trim() || undefined,
+          open_cwes: (auditResult.findings || []).map((f) => f.cwe).filter(Boolean),
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: "Request failed" }));
+      if (!res.ok) {
+        setTeamError(typeof data?.detail === "string" ? data.detail : "Could not submit team fix request.");
+        return;
+      }
+      const created = data as TeamFixTicket;
+      setTeamTicketResult(created);
+      setTeamRequests((prev) => [created, ...prev.filter((p) => p.request_id !== created.request_id)]);
+      setTeamFormOpen(false);
+      setScanStatusMsg(`Team Fix Request ${created.request_id} saved — GrayStrike team notified for ${created.target_domain}.`);
+    } finally {
+      setTeamSubmitting(false);
     }
   }
 
@@ -843,9 +920,19 @@ export default function DashboardWorkspace() {
                       </span>
                     </div>
                   </div>
-                  <div className="gs-action-row">
+                  <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
                       {shieldResult ? "Cloud Shield Active" : "1-Click Cloud Shield"}
+                    </button>
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      onClick={() => {
+                        setTeamFormOpen((v) => !v);
+                        if (!teamContact && user?.email) setTeamContact(user.email);
+                      }}
+                    >
+                      Fix With GrayStrike Team
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("pdf")}>
                       <Download size={14} aria-hidden="true" /> Cyber Essentials PDF
@@ -855,6 +942,115 @@ export default function DashboardWorkspace() {
                     </button>
                   </div>
                 </div>
+
+                {/* 2-Option Remediation Choice Guide (Self-Serve vs GrayStrike Team) */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                  <div className="gs-finding-item">
+                    <div className="gs-finding-head">
+                      <h3>Option 1: Fix It Yourself</h3>
+                      <span className="gs-pill gs-pill-green">Developer / Self-Serve</span>
+                    </div>
+                    <p>Use Copy Fix snippets below, activate 1-Click Cloud Shield, or run automated PR checks in Tab 4.</p>
+                  </div>
+                  <div className="gs-finding-item">
+                    <div className="gs-finding-head">
+                      <h3>Option 2: Fix With GrayStrike Team</h3>
+                      <span className="gs-pill gs-pill-amber">Done-For-You</span>
+                    </div>
+                    <p>Short on time? Send this exact scan report to our engineers—we review and prepare a clear fix plan before touching anything.</p>
+                    <div className="gs-action-row" style={{ marginTop: "8px" }}>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-primary gs-btn-sm"
+                        onClick={() => {
+                          setTeamFormOpen(true);
+                          if (!teamContact && user?.email) setTeamContact(user.email);
+                        }}
+                      >
+                        Connect With Team
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {teamFormOpen && (
+                  <form className="gs-finding-item" style={{ background: "var(--bg-sand)" }} onSubmit={handleTeamRequestSubmit}>
+                    <div className="gs-finding-head">
+                      <h3>Send Scan to GrayStrike Team · {auditResult.target_domain}</h3>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setTeamFormOpen(false)}>
+                        Close
+                      </button>
+                    </div>
+                    <p>
+                      Attached automatically: Score <strong>{auditResult.security_score ?? 85}/100</strong> · {auditResult.findings_count} findings (Audit {auditResult.audit_id || "pending"}).
+                    </p>
+                    <div className="gs-console-grid" style={{ marginTop: "8px" }}>
+                      <label className="gs-field">
+                        <span>Preferred Reply Channel</span>
+                        <select
+                          value={teamChannel}
+                          onChange={(e) => setTeamChannel(e.target.value as "whatsapp" | "email" | "call")}
+                          style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                        >
+                          <option value="whatsapp">WhatsApp</option>
+                          <option value="email">Work Email</option>
+                          <option value="call">Short Setup Call</option>
+                        </select>
+                      </label>
+                      <label className="gs-field">
+                        <span>Your {teamChannel === "whatsapp" ? "WhatsApp Number" : teamChannel === "call" ? "Phone Number" : "Email Address"}</span>
+                        <input
+                          type="text"
+                          required
+                          value={teamContact}
+                          onChange={(e) => setTeamContact(e.target.value)}
+                          placeholder={teamChannel === "whatsapp" ? "+44 7700 900123" : "you@company.co.uk"}
+                        />
+                      </label>
+                    </div>
+                    <label className="gs-field" style={{ marginTop: "8px" }}>
+                      <span>Optional Note (e.g. Hostinger, Cloudflare, urgent deadline)</span>
+                      <input
+                        type="text"
+                        value={teamNotes}
+                        onChange={(e) => setTeamNotes(e.target.value)}
+                        placeholder="Please help fix CORS headers and DMARC setup."
+                      />
+                    </label>
+                    {teamError && <p className="gs-feedback gs-feedback-err">{teamError}</p>}
+                    <div className="gs-action-row" style={{ marginTop: "10px" }}>
+                      <button type="submit" className="gs-btn gs-btn-primary gs-btn-sm" disabled={teamSubmitting}>
+                        {teamSubmitting ? "Submitting..." : "Send Scan & Request Team Fix"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {teamTicketResult && (
+                  <div className="gs-finding-item" style={{ background: "var(--bg-mint-soft)", borderColor: "#8ee0b0" }}>
+                    <div className="gs-finding-head">
+                      <h3>Team Request Logged · {teamTicketResult.request_id}</h3>
+                      <span className="gs-pill gs-pill-green">{teamTicketResult.status}</span>
+                    </div>
+                    <p>{teamTicketResult.handoff_summary}</p>
+                    <div className="gs-action-row" style={{ marginTop: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        onClick={() => copySnippet("ticket-summary", teamTicketResult.handoff_summary)}
+                      >
+                        {copiedId === "ticket-summary" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        {copiedId === "ticket-summary" ? "Copied Summary" : "Copy Support Summary"}
+                      </button>
+                      <a
+                        className="gs-btn gs-btn-primary gs-btn-sm"
+                        href={`mailto:${process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "security@graystrike.co.uk"}?subject=${encodeURIComponent(`GrayStrike Team Fix Request: ${teamTicketResult.target_domain} (${teamTicketResult.request_id})`)}&body=${encodeURIComponent(teamTicketResult.handoff_summary)}`}
+                      >
+                        Open Email Draft
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 <div style={{ display: "grid", gap: "10px" }}>
                   {(auditResult.findings || []).length === 0 ? (
@@ -1147,9 +1343,26 @@ export default function DashboardWorkspace() {
           </div>
         )}
 
-        {/* TAB 6: APPROVALS & SWARM QUORUM */}
+        {/* TAB 6: APPROVALS, TEAM REQUESTS & SWARM QUORUM */}
         {activeTab === "approvals" && (
           <div style={{ display: "grid", gap: "18px" }}>
+            <div className="gs-dash-panel">
+              <h2>GrayStrike Managed Team Fix Requests ({teamRequests.length})</h2>
+              {teamRequests.length === 0 ? (
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No team fix requests submitted yet. Use Fix With GrayStrike Team on Tab 1 whenever you want our engineers to handle fixes.</p>
+              ) : (
+                teamRequests.map((tr) => (
+                  <div className="gs-finding-item" key={tr.request_id}>
+                    <div className="gs-finding-head">
+                      <span className="gs-pill gs-pill-green">{tr.target_domain} · {tr.request_id}</span>
+                      <span className="gs-pill gs-pill-amber">{tr.status} · {String(tr.preferred_channel).toUpperCase()}</span>
+                    </div>
+                    <p>{tr.handoff_summary}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
             <div className="gs-dash-panel">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
                 <h2>Tenant-Scoped Audit Approvals</h2>

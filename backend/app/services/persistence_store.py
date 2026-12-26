@@ -69,6 +69,22 @@ class CloudShieldRow(Base):
     updated_at = Column(Float, nullable=False)
 
 
+class TeamRemediationRow(Base):
+    __tablename__ = "gs_team_requests"
+
+    request_id = Column(String(64), primary_key=True)
+    audit_id = Column(String(64), index=True, nullable=False)
+    owner_org_id = Column(String(128), index=True, nullable=False)
+    requester_email = Column(String(255), nullable=False)
+    target_domain = Column(String(255), nullable=False)
+    security_score = Column(Integer, default=0, nullable=False)
+    preferred_channel = Column(String(32), nullable=False)
+    contact_handle = Column(String(255), nullable=False)
+    status = Column(String(32), default="REQUESTED", nullable=False)
+    created_at = Column(Float, index=True, nullable=False)
+    payload_json = Column(Text, nullable=False)
+
+
 class PersistenceStore:
     """Thread-safe persistent store for domains, audit trails, and edge shields."""
 
@@ -248,6 +264,60 @@ class PersistenceStore:
             db.delete(row)
             db.commit()
             return existing
+
+    # ---------------------------------------------------------
+    # Managed Team Remediation Tickets
+    # ---------------------------------------------------------
+    def create_team_request(
+        self,
+        request_record: Dict[str, Any],
+        owner_org_id: str,
+        allow_public: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        audit_id = request_record["audit_id"]
+        with self._lock, self.SessionLocal() as db:
+            audit_row = db.get(AuditLogRow, audit_id)
+            if not audit_row:
+                return None
+            allowed = {owner_org_id}
+            if allow_public:
+                allowed.add("public")
+            if audit_row.owner_org_id not in allowed:
+                raise PermissionError("Audit record belongs to a different organization.")
+
+            row = TeamRemediationRow(
+                request_id=request_record["request_id"],
+                audit_id=audit_id,
+                owner_org_id=owner_org_id,
+                requester_email=request_record["requester_email"],
+                target_domain=request_record["target_domain"],
+                security_score=int(request_record.get("security_score") or 0),
+                preferred_channel=request_record["preferred_channel"],
+                contact_handle=request_record["contact_handle"],
+                status=request_record.get("status", "REQUESTED"),
+                created_at=float(request_record.get("created_at", time.time())),
+                payload_json=json.dumps(request_record),
+            )
+            db.merge(row)
+            db.commit()
+            return request_record
+
+    def get_team_requests(self, owner_org_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 100))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(TeamRemediationRow)
+                .filter(TeamRemediationRow.owner_org_id == owner_org_id)
+                .order_by(desc(TeamRemediationRow.created_at))
+                .limit(safe_limit)
+                .all()
+            )
+            return [json.loads(r.payload_json) for r in rows]
+
+    def clear_all_team_requests(self) -> None:
+        with self._lock, self.SessionLocal() as db:
+            db.execute(delete(TeamRemediationRow))
+            db.commit()
 
 
 persistence_store = PersistenceStore()
