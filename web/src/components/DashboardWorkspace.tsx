@@ -206,6 +206,61 @@ export default function DashboardWorkspace() {
     }
   }, [handleSignOut]);
 
+  const runScan = useCallback(async (mode: "live" | "demo", urlOverride?: string, tokenOverride?: string) => {
+    const clean = (urlOverride ?? scanUrl).trim();
+    if (!clean) return;
+    const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+    setScanUrl(normalized);
+    setScanLoading(true);
+    setChallenge(null);
+    setScanStatusMsg(mode === "demo" ? "Running sandbox security audit..." : "Checking domain ownership & running live scan...");
+
+    const activeToken = tokenOverride ?? token;
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/run-url-audit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        },
+        body: JSON.stringify({
+          target_url: normalized,
+          client_name: user?.org_name || "Workspace Owner",
+          environment: "ci_cd_sandbox",
+          user_role: user?.role || "owner",
+          auto_remediate: true,
+          scan_mode: mode,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const blocked = data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
+      if (res.status === 403 && blocked?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
+        setAuditResult(null);
+        setChallenge(blocked.challenge);
+        setScanStatusMsg(`Verify ownership of ${blocked.target_domain} for live checks, or run Sandbox Demo.`);
+        return;
+      }
+      if (!res.ok) {
+        setAuditResult(null);
+        setScanStatusMsg(typeof data?.detail === "string" ? data.detail : "Scan could not complete.");
+        return;
+      }
+      if (typeof data?.status === "string" && data.status.startsWith("BLOCKED_")) {
+        setAuditResult(null);
+        setScanStatusMsg(typeof data?.error === "string" ? data.error : `Scan blocked (${data.status}).`);
+        return;
+      }
+      setAuditResult({
+        ...(data as AuditResult),
+        findings: Array.isArray(data?.findings) ? data.findings : [],
+      });
+      setScanStatusMsg(`Scan finished in ${data?.audit_duration_seconds ?? 0}s — Score ${data?.security_score ?? 85}/100.`);
+      if (activeToken) loadLogs(activeToken);
+    } finally {
+      setScanLoading(false);
+    }
+  }, [loadLogs, scanUrl, token, user?.org_name, user?.role]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const saved = window.sessionStorage.getItem(TOKEN_KEY) || "";
@@ -239,62 +294,20 @@ export default function DashboardWorkspace() {
           // keep local cached session profile if network check skipped
         });
       loadLogs(saved);
+
+      const pendingUrl = window.sessionStorage.getItem("gs_pending_scan_url");
+      const pendingMode = window.sessionStorage.getItem("gs_pending_scan_mode");
+      if (pendingUrl || pendingMode) {
+        window.sessionStorage.removeItem("gs_pending_scan_url");
+        window.sessionStorage.removeItem("gs_pending_scan_mode");
+        const chosenUrl = pendingUrl || "https://elixlumi.com";
+        const chosenMode = pendingMode === "demo" ? "demo" : "live";
+        setScanUrl(chosenUrl);
+        void runScan(chosenMode, chosenUrl, saved);
+      }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleSignOut, loadLogs]);
-
-  async function runScan(mode: "live" | "demo") {
-    const clean = scanUrl.trim();
-    if (!clean) return;
-    const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
-    setScanUrl(normalized);
-    setScanLoading(true);
-    setChallenge(null);
-    setScanStatusMsg(mode === "demo" ? "Running sandbox security audit..." : "Checking domain ownership & running live scan...");
-
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/audit/run-url-audit`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          target_url: normalized,
-          client_name: user?.org_name || "Workspace Owner",
-          environment: "ci_cd_sandbox",
-          user_role: user?.role || "secops_admin",
-          auto_remediate: true,
-          scan_mode: mode,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const blocked = data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
-      if (res.status === 403 && blocked?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
-        setAuditResult(null);
-        setChallenge(blocked.challenge);
-        setScanStatusMsg(`Verify ownership of ${blocked.target_domain} for live checks, or run Sandbox Demo.`);
-        return;
-      }
-      if (!res.ok) {
-        setAuditResult(null);
-        setScanStatusMsg(typeof data?.detail === "string" ? data.detail : "Scan could not complete.");
-        return;
-      }
-      if (typeof data?.status === "string" && data.status.startsWith("BLOCKED_")) {
-        setAuditResult(null);
-        setScanStatusMsg(typeof data?.error === "string" ? data.error : `Scan blocked (${data.status}).`);
-        return;
-      }
-      setAuditResult({
-        ...(data as AuditResult),
-        findings: Array.isArray(data?.findings) ? data.findings : [],
-      });
-      setScanStatusMsg(`Scan finished in ${data?.audit_duration_seconds ?? 0}s — Score ${data?.security_score ?? 85}/100.`);
-      if (token) loadLogs(token);
-    } finally {
-      setScanLoading(false);
-    }
-  }
 
   async function confirmDomainAndScan() {
     if (!challenge) return;
@@ -653,16 +666,29 @@ export default function DashboardWorkspace() {
             {scanStatusMsg && <p className="gs-feedback gs-feedback-ok">{scanStatusMsg}</p>}
 
             {challenge && (
-              <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
-                <h3>Domain Ownership Required: {challenge.domain}</h3>
-                <p>DNS TXT ({challenge.dns_txt_record.host}): <code>{challenge.dns_txt_record.value}</code></p>
-                <div className="gs-action-row">
-                  <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={confirmDomainAndScan}>
-                    Check Token &amp; Run Live Scan
-                  </button>
-                  <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("demo")}>
-                    Run Sandbox Demo Instead
-                  </button>
+              <div style={{ display: "grid", gap: "10px" }}>
+                <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
+                  <div className="gs-finding-head">
+                    <h3>Confirm Ownership · {challenge.domain}</h3>
+                    <span className="gs-pill gs-pill-amber">Required once</span>
+                  </div>
+                  <p>Add the DNS TXT record or upload the verification file below, then click Check Token &amp; Run Live Scan.</p>
+                  <div className="gs-action-row" style={{ marginTop: "6px" }}>
+                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={confirmDomainAndScan}>
+                      Check Token &amp; Run Live Scan
+                    </button>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("demo")}>
+                      Run Sandbox Demo Instead
+                    </button>
+                  </div>
+                </div>
+                <div className="gs-finding-item">
+                  <h3>Option 1: Add DNS TXT Record ({challenge.dns_txt_record.host})</h3>
+                  <pre className="gs-code-snippet">{challenge.dns_txt_record.value}</pre>
+                </div>
+                <div className="gs-finding-item">
+                  <h3>Option 2: Place File ({challenge.http_well_known.url})</h3>
+                  <pre className="gs-code-snippet">{challenge.http_well_known.expected_body}</pre>
                 </div>
               </div>
             )}

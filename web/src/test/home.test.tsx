@@ -1,13 +1,15 @@
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import GrayStrikeLanding from "@/components/GrayStrikeLanding";
 import AuthSplitView from "@/components/AuthSplitView";
 import DashboardWorkspace from "@/components/DashboardWorkspace";
 import AuditConsolePage from "@/app/audit-console/page";
 
+const pushMock = vi.fn();
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: pushMock }),
 }));
 
 describe("GrayStrike Next.js App", () => {
@@ -22,6 +24,21 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByAltText(/dark-web attack probes with GrayStrike protection/i)).toBeInTheDocument();
     expect(screen.getByText(/Complete Website Health Check/i)).toBeInTheDocument();
     expect(screen.getByText(/Cyber Essentials Audit Packs/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
+  });
+
+  it("redirects landing Check My Site submissions to login before running dashboard scans", () => {
+    pushMock.mockReset();
+    window.sessionStorage.clear();
+    render(<GrayStrikeLanding />);
+
+    const input = screen.getByLabelText(/Website URL/i);
+    fireEvent.change(input, { target: { value: "elixlumi.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Check My Site/i }));
+
+    expect(window.sessionStorage.getItem("gs_pending_scan_url")).toBe("https://elixlumi.com");
+    expect(pushMock).toHaveBeenCalledWith("/login");
+    expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
   });
 
   it("renders Pennylane split-screen signup & login forms", () => {

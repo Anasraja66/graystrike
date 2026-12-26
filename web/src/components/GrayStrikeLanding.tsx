@@ -2,78 +2,22 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Building2,
   Check,
   CheckCircle2,
   ChevronDown,
-  Download,
-  Loader2,
   LockKeyhole,
-  RotateCcw,
   Shield,
   Sparkles,
   UserCheck,
 } from "lucide-react";
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
-
-type AuditFinding = {
-  cwe: string;
-  title: string;
-  severity: string;
-  location: string;
-  smt_verified?: boolean;
-  business_summary?: {
-    plain_title?: string;
-    business_impact?: string;
-    quick_action?: string;
-  };
-};
-
-type ShieldRule = {
-  cwe: string;
-  rule_name: string;
-  action: string;
-  rule_snippet: string;
-};
-
-type CloudShieldResponse = {
-  status: string;
-  shield_id: string;
-  domain: string;
-  provider: string;
-  active_waf_rules: number;
-  rules: ShieldRule[];
-};
-
-type AuditResponse = {
-  status: string;
-  scan_mode?: string;
-  target_url: string;
-  target_domain: string;
-  audit_duration_seconds: number;
-  findings_count: number;
-  security_score?: number;
-  risk_band?: string;
-  domain_verification?: {
-    verified?: boolean;
-    method?: string;
-  };
-  findings: AuditFinding[];
-  error?: string;
-};
-
-type DomainChallenge = {
-  status: string;
-  domain: string;
-  normalized_url: string;
-  token: string;
-  dns_txt_record: { type: string; host: string; value: string };
-  http_well_known: { url: string; expected_body: string };
-  errors?: string[];
-};
+const TOKEN_STORAGE_KEY = "gs_access_token";
+const PENDING_URL_KEY = "gs_pending_scan_url";
+const PENDING_MODE_KEY = "gs_pending_scan_mode";
 
 const featureCards = [
   {
@@ -134,206 +78,36 @@ const featureCards = [
 ];
 
 export default function GrayStrikeLanding() {
+  const router = useRouter();
   const [audience, setAudience] = useState<"business" | "team">("business");
   const [featuresOpen, setFeaturesOpen] = useState(false);
   const [region, setRegion] = useState<"UK" | "EU">("UK");
   const [website, setWebsite] = useState("");
-  const [scanMessage, setScanMessage] = useState("");
-  const [isScanning, setIsScanning] = useState(false);
-  const [auditResult, setAuditResult] = useState<AuditResponse | null>(null);
-  const [verificationChallenge, setVerificationChallenge] = useState<DomainChallenge | null>(null);
-  const [verifyingDomain, setVerifyingDomain] = useState(false);
-  const [shieldResult, setShieldResult] = useState<CloudShieldResponse | null>(null);
-  const [shieldLoading, setShieldLoading] = useState(false);
-  const [downloadingFormat, setDownloadingFormat] = useState<"pdf" | "json" | null>(null);
 
-  async function handleEnableShield() {
-    if (!auditResult) return;
-    setShieldLoading(true);
-    try {
-      const cweIds = auditResult.findings.map((f) => f.cwe);
-      const res = await fetch(`${API_BASE}/api/v1/audit/enable-cloud-shield`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target_url: auditResult.target_url,
-          cwe_ids: cweIds.length > 0 ? cweIds : undefined,
-          provider: "cloudflare",
-        }),
-      });
-      if (res.ok) {
-        const data: CloudShieldResponse = await res.json();
-        setShieldResult(data);
-        setScanMessage(`1-Click Cloud Shield active for ${data.domain} (${data.active_waf_rules} rules ready).`);
-      }
-    } finally {
-      setShieldLoading(false);
-    }
-  }
-
-  async function handleDownloadEvidencePack(format: "pdf" | "json") {
-    if (!auditResult) return;
-    setDownloadingFormat(format);
-    try {
-      const score = typeof auditResult.security_score === "number" ? auditResult.security_score : 85;
-      const band =
-        auditResult.risk_band ||
-        (score >= 85 ? "PROTECTED" : score >= 55 ? "SOME_RISKS_FOUND" : "HIGH_EXPOSURE");
-      const res = await fetch(`${API_BASE}/api/v1/audit/cyber-essentials-pack`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target_domain: auditResult.target_domain,
-          security_score: score,
-          risk_band: band,
-          domain_verified: Boolean(auditResult.domain_verification?.verified),
-          shield_active: Boolean(shieldResult),
-          findings: auditResult.findings,
-          format,
-        }),
-      });
-      if (!res.ok) {
-        setScanMessage("Could not generate the Cyber Essentials report right now.");
-        return;
-      }
-      const blob = await res.blob();
-      const safeDomain = auditResult.target_domain.replace(/[^a-zA-Z0-9._-]+/g, "_") || "website";
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = `graystrike-cyber-essentials-${safeDomain}.${format}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-      setScanMessage(
-        `Downloaded Cyber Essentials Report (${format.toUpperCase()}) for ${auditResult.target_domain}.`,
-      );
-    } catch {
-      setScanMessage("Could not reach the report service. Confirm the API server is running.");
-    } finally {
-      setDownloadingFormat(null);
-    }
-  }
-
-  async function executeAudit(targetUrl: string, scanMode: "live" | "demo") {
-    setShieldResult(null);
-    setIsScanning(true);
-    setScanMessage(
-      scanMode === "demo"
-        ? "Running safe sandbox preview..."
-        : "Checking ownership and inspecting website posture...",
-    );
-
-    try {
-      const authToken =
-        typeof window !== "undefined" ? window.sessionStorage.getItem("gs_access_token") : null;
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
-
-      const response = await fetch(`${API_BASE}/api/v1/audit/run-url-audit`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          target_url: targetUrl,
-          client_name: "Business Owner",
-          environment: "ci_cd_sandbox",
-          user_role: "secops_admin",
-          auto_remediate: true,
-          scan_mode: scanMode,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      const blockedPayload =
-        data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
-
-      if (response.status === 403 && blockedPayload?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
-        setAuditResult(null);
-        setVerificationChallenge(blockedPayload.challenge as DomainChallenge);
-        setScanMessage(
-          `Confirm you own ${blockedPayload.target_domain} before live scanning, or run the Sandbox Demo.`,
-        );
-        return;
-      }
-
-      if (!response.ok || data.status === "TARGET_UNREACHABLE" || data.status?.startsWith("BLOCKED_")) {
-        setAuditResult(null);
-        setScanMessage(
-          typeof data?.detail === "string"
-            ? data.detail
-            : data?.detail?.error || data?.error || "Target could not be checked right now.",
-        );
-        return;
-      }
-
-      setVerificationChallenge(null);
-      setAuditResult(data as AuditResponse);
-      const scoreVal = typeof data.security_score === "number" ? data.security_score : 85;
-      const bandLabel =
-        data.risk_band === "PROTECTED"
-          ? "Protected"
-          : data.risk_band === "HIGH_EXPOSURE"
-            ? "High Exposure"
-            : "Some Risks Found";
-      setScanMessage(`Check finished in ${data.audit_duration_seconds}s: Score ${scoreVal}/100 (${bandLabel}).`);
-    } catch {
-      setScanMessage("Could not connect to the scan server. Make sure the local backend API is running.");
-    } finally {
-      setIsScanning(false);
-    }
-  }
-
-  async function handleConfirmVerification() {
-    if (!verificationChallenge) return;
-    setVerifyingDomain(true);
-    setScanMessage(`Checking ownership record for ${verificationChallenge.domain}...`);
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/audit/verify-domain/confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_url: verificationChallenge.normalized_url }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.verified) {
-        await executeAudit(verificationChallenge.normalized_url, "live");
+  function routeToWorkspace(mode: "live" | "demo", rawUrl?: string) {
+    const raw = (rawUrl ?? website).trim();
+    if (typeof window !== "undefined") {
+      if (raw) {
+        const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+        window.sessionStorage.setItem(PENDING_URL_KEY, normalized);
       } else {
-        setVerificationChallenge((prev) =>
-          prev
-            ? {
-                ...prev,
-                errors: Array.isArray(data?.errors)
-                  ? data.errors
-                  : [data?.detail || "Ownership token not found yet."],
-              }
-            : prev,
-        );
-        setScanMessage("Ownership record not found yet. Confirm DNS or well-known file and try again.");
+        window.sessionStorage.removeItem(PENDING_URL_KEY);
       }
-    } catch {
-      setScanMessage("Could not reach the verification endpoint.");
-    } finally {
-      setVerifyingDomain(false);
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const raw = website.trim();
-    if (!raw) {
-      setScanMessage("Enter your website link above or click Try Instant Demo.");
+      window.sessionStorage.setItem(PENDING_MODE_KEY, mode);
+      const hasToken = Boolean(window.sessionStorage.getItem(TOKEN_STORAGE_KEY));
+      router.push(hasToken ? "/dashboard" : "/login");
       return;
     }
-    const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    setWebsite(normalized);
-    await executeAudit(normalized, "live");
+    router.push("/login");
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    routeToWorkspace("live", website);
   }
 
   function handleRunDemo() {
-    const raw = website.trim();
-    const demoTarget = raw ? (/^https?:\/\//i.test(raw) ? raw : `https://${raw}`) : "https://elixlumi.com";
-    setWebsite(demoTarget);
-    executeAudit(demoTarget, "demo");
+    routeToWorkspace("demo", website.trim() || "https://elixlumi.com");
   }
 
   return (
@@ -425,17 +199,17 @@ export default function GrayStrikeLanding() {
               <button type="button" className="gs-btn gs-btn-dark-outline gs-btn-sm" onClick={handleRunDemo}>
                 Try instant demo
               </button>
-              <a href="#scan-input" className="gs-btn gs-btn-primary gs-btn-sm">
+              <Link href="/login" className="gs-btn gs-btn-primary gs-btn-sm">
                 Scan for free
-              </a>
+              </Link>
             </div>
 
             {featuresOpen && (
               <div className="gs-nav-dropdown">
-                <a href="#scan-input" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                <Link href="/login" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
                   <strong>30-Second Health Check</strong>
                   <span>Plain-English security score from 0 to 100 for websites you own.</span>
-                </a>
+                </Link>
                 <a href="#protection" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
                   <strong>1-Click Cloud Shield</strong>
                   <span>Ready-made Cloudflare &amp; server rules to block attacks instantly.</span>
@@ -444,7 +218,7 @@ export default function GrayStrikeLanding() {
                   <strong>Cyber Essentials PDF</strong>
                   <span>Download clear audit packs and signed evidence receipts in one click.</span>
                 </a>
-                <Link href="/audit-console" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                <Link href="/login" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
                   <strong>Team Approval Gate</strong>
                   <span>Review verified fixes and approve or roll back changes safely.</span>
                 </Link>
@@ -503,22 +277,11 @@ export default function GrayStrikeLanding() {
                       inputMode="url"
                       placeholder="Enter your website URL (e.g. yourcompany.co.uk)"
                       value={website}
-                      onChange={(e) => {
-                        setWebsite(e.target.value);
-                        if (scanMessage) setScanMessage("");
-                      }}
+                      onChange={(e) => setWebsite(e.target.value)}
                     />
                   </div>
-                  <button type="submit" className="gs-btn gs-btn-primary" disabled={isScanning}>
-                    {isScanning ? (
-                      <>
-                        Checking <Loader2 size={17} className="animate-spin" aria-hidden="true" />
-                      </>
-                    ) : (
-                      <>
-                        Check My Site <ArrowRight size={17} aria-hidden="true" />
-                      </>
-                    )}
+                  <button type="submit" className="gs-btn gs-btn-primary">
+                    Check My Site <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 </div>
 
@@ -526,7 +289,6 @@ export default function GrayStrikeLanding() {
                   <button
                     type="button"
                     className="gs-btn gs-btn-light-outline gs-btn-sm"
-                    disabled={isScanning}
                     onClick={handleRunDemo}
                   >
                     Try Instant Demo
@@ -535,12 +297,6 @@ export default function GrayStrikeLanding() {
                     Open Security Dashboard
                   </Link>
                 </div>
-
-                {scanMessage && (
-                  <p className={`gs-feedback${auditResult && !isScanning ? " gs-feedback-ok" : ""}`} role="status">
-                    {scanMessage}
-                  </p>
-                )}
 
                 <div className="gs-trust-inline">
                   <span>
@@ -556,201 +312,22 @@ export default function GrayStrikeLanding() {
               </form>
             </div>
 
-            {/* Right Panel: Interactive Result Card OR Clean Laptop + Phone + Pass Studio Showcase */}
-            {verificationChallenge ? (
-              <div className="gs-report-card">
-                <div className="gs-report-top">
-                  <span>Confirm Ownership · {verificationChallenge.domain}</span>
-                  <button
-                    type="button"
-                    className="gs-btn gs-btn-dark-outline gs-btn-sm"
-                    onClick={() => setVerificationChallenge(null)}
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="gs-report-body">
-                  <div className="gs-finding-item">
-                    <div className="gs-finding-head">
-                      <h3>Verify you own this website to run a live scan</h3>
-                      <span className="gs-pill gs-pill-amber">Required once</span>
-                    </div>
-                    <p>Add the DNS TXT record or upload the verification file below, then click Check &amp; Scan.</p>
-                    <div className="gs-action-row" style={{ marginTop: "6px" }}>
-                      <button
-                        type="button"
-                        className="gs-btn gs-btn-primary gs-btn-sm"
-                        disabled={verifyingDomain || isScanning}
-                        onClick={handleConfirmVerification}
-                      >
-                        {verifyingDomain ? "Checking..." : "Check & Run Live Scan"}
-                      </button>
-                      <button
-                        type="button"
-                        className="gs-btn gs-btn-light-outline gs-btn-sm"
-                        onClick={() => executeAudit(verificationChallenge.normalized_url, "demo")}
-                      >
-                        Run Safe Demo Instead
-                      </button>
-                    </div>
-                  </div>
-                  <div className="gs-finding-item">
-                    <h3>Option 1: Add DNS TXT Record ({verificationChallenge.dns_txt_record.host})</h3>
-                    <pre className="gs-code-snippet">{verificationChallenge.dns_txt_record.value}</pre>
-                  </div>
-                  <div className="gs-finding-item">
-                    <h3>Option 2: Place File ({verificationChallenge.http_well_known.url})</h3>
-                    <pre className="gs-code-snippet">{verificationChallenge.http_well_known.expected_body}</pre>
-                  </div>
-                </div>
+            {/* Right Panel: Clean Laptop + Phone + Security Pass Showcase */}
+            <div className="gs-showcase-frame">
+              <div className="gs-showcase-photo-wrap">
+                <img
+                  className="gs-showcase-photo"
+                  src="/images/hero-laptop-showcase.jpg"
+                  alt="GrayStrike website security score dashboard on laptop, mobile alerts, and verified security pass card"
+                />
               </div>
-            ) : auditResult ? (
-              <div className="gs-report-card" aria-label={`Security report for ${auditResult.target_domain}`}>
-                <div className="gs-report-top">
-                  <span>
-                    {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION" ? "Sandbox Demo" : "Website Health Check"} ·{" "}
-                    {auditResult.target_domain}
-                  </span>
-                  <button
-                    type="button"
-                    className="gs-btn gs-btn-dark-outline gs-btn-sm"
-                    onClick={() => {
-                      setAuditResult(null);
-                      setShieldResult(null);
-                      setScanMessage("");
-                    }}
-                  >
-                    <RotateCcw size={14} aria-hidden="true" /> Preview Mode
-                  </button>
-                </div>
-
-                <div className="gs-report-body">
-                  {(() => {
-                    const score = typeof auditResult.security_score === "number" ? auditResult.security_score : 85;
-                    const band =
-                      auditResult.risk_band ||
-                      (score >= 85 ? "PROTECTED" : score >= 55 ? "SOME_RISKS_FOUND" : "HIGH_EXPOSURE");
-                    const badgeClass =
-                      band === "PROTECTED"
-                        ? "gs-score-green"
-                        : band === "HIGH_EXPOSURE"
-                          ? "gs-score-red"
-                          : "gs-score-amber";
-                    const titleText =
-                      band === "PROTECTED"
-                        ? "Protected — Looking Good"
-                        : band === "HIGH_EXPOSURE"
-                          ? "High Exposure — Protect Now"
-                          : "Some Risks Found";
-
-                    return (
-                      <div className="gs-score-box">
-                        <div className="gs-score-left">
-                          <div className={`gs-score-badge ${badgeClass}`}>
-                            {score}
-                            <small>/ 100</small>
-                          </div>
-                          <div className="gs-score-meta">
-                            <strong>{titleText}</strong>
-                            <span>Completed in {auditResult.audit_duration_seconds}s</span>
-                          </div>
-                        </div>
-
-                        <div className="gs-action-row">
-                          <button
-                            type="button"
-                            className="gs-btn gs-btn-primary gs-btn-sm"
-                            disabled={shieldLoading}
-                            onClick={handleEnableShield}
-                          >
-                            {shieldResult
-                              ? "Cloud Shield Active"
-                              : shieldLoading
-                                ? "Activating..."
-                                : "1-Click Cloud Shield"}
-                          </button>
-                          <button
-                            type="button"
-                            className="gs-btn gs-btn-light-outline gs-btn-sm"
-                            disabled={downloadingFormat !== null}
-                            onClick={() => handleDownloadEvidencePack("pdf")}
-                          >
-                            <Download size={14} aria-hidden="true" />
-                            {downloadingFormat === "pdf" ? "Generating..." : "Cyber Essentials PDF"}
-                          </button>
-                          <button
-                            type="button"
-                            className="gs-btn gs-btn-light-outline gs-btn-sm"
-                            disabled={downloadingFormat !== null}
-                            onClick={() => handleDownloadEvidencePack("json")}
-                          >
-                            JSON
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {shieldResult && (
-                    <div className="gs-finding-item" style={{ background: "var(--bg-mint-soft)", borderColor: "#8ee0b0" }}>
-                      <div className="gs-finding-head">
-                        <span className="gs-pill gs-pill-green">
-                          <CheckCircle2 size={14} aria-hidden="true" /> Cloud Shield Active ({shieldResult.active_waf_rules} rules)
-                        </span>
-                        <span className="gs-pill gs-pill-green">Zero Code Edits Needed</span>
-                      </div>
-                      <h3>Edge protection configured for {shieldResult.domain}</h3>
-                      <p>Active rules: {shieldResult.rules.map((r) => r.rule_name).join(" · ")}</p>
-                    </div>
-                  )}
-
-                  {auditResult.findings.map((finding, idx) => {
-                    const sev = finding.severity.toUpperCase();
-                    const pillClass =
-                      sev === "CRITICAL" || sev === "HIGH"
-                        ? "gs-pill-red"
-                        : sev === "LOW"
-                          ? "gs-pill-green"
-                          : "gs-pill-amber";
-                    const sevLabel =
-                      sev === "CRITICAL" ? "High Priority" : sev === "HIGH" ? "Important" : "Recommended";
-
-                    return (
-                      <article className="gs-finding-item" key={`${finding.cwe}-${idx}`}>
-                        <div className="gs-finding-head">
-                          <span className={`gs-pill ${pillClass}`}>{sevLabel}</span>
-                          <span className="gs-pill gs-pill-green">
-                            <CheckCircle2 size={13} aria-hidden="true" />
-                            {finding.business_summary?.quick_action || "Can be protected in 1 click"}
-                          </span>
-                        </div>
-                        <h3>{finding.business_summary?.plain_title || finding.title}</h3>
-                        <p>
-                          {finding.business_summary?.business_impact ||
-                            "Recommended security update to protect customer accounts and business data."}
-                        </p>
-                      </article>
-                    );
-                  })}
-                </div>
+              <div className="gs-showcase-caption">
+                <span>
+                  <strong>Live Dashboard + Mobile Alerts:</strong> Clear 0–100 score &amp; 1-click protection
+                </span>
+                <span>Sign in to open your full security workspace</span>
               </div>
-            ) : (
-              <div className="gs-showcase-frame">
-                <div className="gs-showcase-photo-wrap">
-                  <img
-                    className="gs-showcase-photo"
-                    src="/images/hero-laptop-showcase.jpg"
-                    alt="GrayStrike website security score dashboard on laptop, mobile alerts, and verified security pass card"
-                  />
-                </div>
-                <div className="gs-showcase-caption">
-                  <span>
-                    <strong>Live Dashboard + Mobile Alerts:</strong> Clear 0–100 score &amp; 1-click protection
-                  </span>
-                  <span>Click Try Instant Demo to test live</span>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
       </section>
@@ -868,11 +445,11 @@ export default function GrayStrikeLanding() {
             Run a safe instant preview right now, protect exposures in one click, and export your Cyber Essentials PDF pack.
           </p>
           <div className="gs-hero-actions" style={{ justifyContent: "center" }}>
-            <a href="#scan-input" className="gs-btn gs-btn-primary">
-              Scan Website Now <ArrowRight size={17} aria-hidden="true" />
-            </a>
-            <Link href="/audit-console" className="gs-btn gs-btn-light-outline">
-              Team Approvals Console
+            <Link href="/login" className="gs-btn gs-btn-primary">
+              Sign In &amp; Open Dashboard <ArrowRight size={17} aria-hidden="true" />
+            </Link>
+            <Link href="/signup" className="gs-btn gs-btn-light-outline">
+              Create Workspace
             </Link>
           </div>
         </div>
@@ -943,10 +520,10 @@ export default function GrayStrikeLanding() {
             <div className="gs-footer-col">
               <h4>For businesses</h4>
               <ul>
-                <li><a href="#scan-input">Website Health Check</a></li>
+                <li><Link href="/login">Website Health Check</Link></li>
                 <li><a href="#protection">1-Click Cloud Shield</a></li>
                 <li><a href="#features">Cyber Essentials PDF</a></li>
-                <li><a href="#scan-input" onClick={handleRunDemo}>Try Instant Demo</a></li>
+                <li><Link href="/login">Try Instant Demo</Link></li>
               </ul>
             </div>
 
