@@ -96,8 +96,19 @@ class AuditTelemetryStore:
             "owner_org_id": owner_org_id or "public",
             "scan_mode": audit_payload.get("scan_mode", "UNKNOWN"),
             "target_domain": audit_payload.get("target_domain"),
+            "security_score": audit_payload.get("security_score"),
+            "risk_band": audit_payload.get("risk_band"),
             "status": audit_payload.get("status"),
             "findings_count": audit_payload.get("findings_count", 0),
+            "findings_summary": [
+                {
+                    "cwe": str(f.get("cwe") or ""),
+                    "title": (f.get("business_summary") or {}).get("plain_title") or f.get("title") or "Security check",
+                    "severity": str(f.get("severity") or "MEDIUM"),
+                }
+                for f in audit_payload.get("findings", [])
+                if f.get("cwe")
+            ],
             "z3_verdicts": [
                 {"cwe": f.get("cwe"), "z3_verdict": f.get("z3_verdict"), "smt_verified": f.get("smt_verified")}
                 for f in audit_payload.get("findings", [])
@@ -107,6 +118,63 @@ class AuditTelemetryStore:
         }
         persistence_store.save_audit(entry, owner_org_id=owner_org_id or "public", owner_user_id=owner_user_id)
         return audit_id
+
+    def compute_before_after_comparison(
+        self,
+        target_domain: str,
+        current_score: int,
+        current_findings: List[Dict[str, Any]],
+        owner_org_id: str = "public",
+    ) -> Dict[str, Any]:
+        """Compares a real live scan against the most recent prior real scan for the same domain & tenant."""
+        history = self.get_recent_logs(
+            limit=50,
+            owner_org_id=owner_org_id,
+            include_public=(owner_org_id == "public"),
+        )
+        previous_entry: Optional[Dict[str, Any]] = None
+        for rec in history:
+            if rec.get("target_domain") != target_domain:
+                continue
+            if rec.get("scan_mode") == "SANDBOX_DEMO_SIMULATION":
+                continue
+            if isinstance(rec.get("security_score"), int):
+                previous_entry = rec
+                break
+
+        if not previous_entry:
+            return {"has_previous": False}
+
+        prev_score = int(previous_entry["security_score"])
+        prev_items = previous_entry.get("findings_summary") or [
+            {"cwe": str(z.get("cwe") or ""), "title": str(z.get("cwe") or "Check"), "severity": "MEDIUM"}
+            for z in (previous_entry.get("z3_verdicts") or [])
+            if z.get("cwe")
+        ]
+        current_cwes = {str(f.get("cwe") or "") for f in current_findings if f.get("cwe")}
+        resolved_issues: List[Dict[str, str]] = []
+        seen_resolved: set = set()
+        for item in prev_items:
+            cwe = str(item.get("cwe") or "")
+            if cwe and cwe not in current_cwes and cwe not in seen_resolved:
+                seen_resolved.add(cwe)
+                resolved_issues.append({
+                    "cwe": cwe,
+                    "title": str(item.get("title") or cwe),
+                    "severity": str(item.get("severity") or "MEDIUM"),
+                })
+
+        return {
+            "has_previous": True,
+            "previous_audit_id": previous_entry.get("audit_id"),
+            "previous_timestamp": previous_entry.get("timestamp"),
+            "previous_score": prev_score,
+            "current_score": current_score,
+            "score_delta": current_score - prev_score,
+            "previous_findings_count": int(previous_entry.get("findings_count") or len(prev_items)),
+            "current_findings_count": len(current_findings),
+            "resolved_issues": resolved_issues,
+        }
 
     def get_recent_logs(
         self,

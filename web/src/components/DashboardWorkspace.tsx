@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   Download,
   GitBranch,
   Globe,
@@ -51,7 +53,16 @@ type AuditFinding = {
     plain_title?: string;
     business_impact?: string;
     quick_action?: string;
+    copy_fix?: string;
   };
+};
+
+type AuditComparison = {
+  has_previous: boolean;
+  previous_score?: number;
+  current_score?: number;
+  score_delta?: number;
+  resolved_issues?: Array<{ cwe: string; title: string; severity: string }>;
 };
 
 type AuditResult = {
@@ -63,6 +74,14 @@ type AuditResult = {
   findings_count: number;
   security_score?: number;
   risk_band?: string;
+  comparison?: AuditComparison;
+  http_telemetry?: {
+    tls_telemetry?: {
+      tls_version?: string;
+      ssl_expires_in_days?: number;
+      ssl_valid?: boolean;
+    } | null;
+  };
   domain_verification?: { verified?: boolean; method?: string };
   findings: AuditFinding[];
 };
@@ -90,6 +109,7 @@ export default function DashboardWorkspace() {
   const [scanUrl, setScanUrl] = useState("https://elixlumi.com");
   const [scanLoading, setScanLoading] = useState(false);
   const [scanStatusMsg, setScanStatusMsg] = useState("");
+  const [copiedId, setCopiedId] = useState("");
   const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
   const [challenge, setChallenge] = useState<{
     domain: string;
@@ -365,6 +385,18 @@ export default function DashboardWorkspace() {
     }
   }
 
+  async function copySnippet(id: string, text: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? "" : prev)), 2000);
+    } catch {
+      // fallback no-op
+    }
+  }
+
   async function downloadPack(format: "pdf" | "json") {
     if (!auditResult) return;
     const res = await fetch(`${API_BASE}/api/v1/audit/cyber-essentials-pack`, {
@@ -377,6 +409,7 @@ export default function DashboardWorkspace() {
         domain_verified: Boolean(auditResult.domain_verification?.verified),
         shield_active: Boolean(shieldResult),
         scan_mode: auditResult.scan_mode || "PUBLIC_QUICK_HEALTH_CHECK",
+        comparison: auditResult.comparison || null,
         findings: auditResult.findings,
         format,
       }),
@@ -702,16 +735,49 @@ export default function DashboardWorkspace() {
                 </div>
                 {challenge.html_meta_tag && (
                   <div className="gs-finding-item">
-                    <h3>Option 1 (Easiest): Paste 1-Line HTML Meta Tag in Site &lt;head&gt;</h3>
+                    <div className="gs-finding-head">
+                      <h3>Option 1 (Easiest): Paste 1-Line HTML Meta Tag in Site &lt;head&gt;</h3>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => copySnippet("meta", challenge.html_meta_tag!.tag)}>
+                        {copiedId === "meta" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        {copiedId === "meta" ? "Copied" : "Copy Tag"}
+                      </button>
+                    </div>
                     <pre className="gs-code-snippet">{challenge.html_meta_tag.tag}</pre>
                   </div>
                 )}
                 <div className="gs-finding-item">
-                  <h3>Option 2: Add DNS TXT Record ({challenge.dns_txt_record.host})</h3>
+                  <div className="gs-finding-head">
+                    <h3>Option 2: Add DNS TXT Record ({challenge.dns_txt_record.host})</h3>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => copySnippet("dns", challenge.dns_txt_record.value)}>
+                      {copiedId === "dns" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                      {copiedId === "dns" ? "Copied" : "Copy Token"}
+                    </button>
+                  </div>
                   <pre className="gs-code-snippet">{challenge.dns_txt_record.value}</pre>
                 </div>
                 <div className="gs-finding-item">
-                  <h3>Option 3: Place File ({challenge.http_well_known.url})</h3>
+                  <div className="gs-finding-head">
+                    <h3>Option 3: Place File ({challenge.http_well_known.url})</h3>
+                    <div className="gs-action-row">
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => copySnippet("wellknown", challenge.http_well_known.expected_body)}>
+                        {copiedId === "wellknown" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        {copiedId === "wellknown" ? "Copied" : "Copy Token"}
+                      </button>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        onClick={() =>
+                          copySnippet(
+                            "route",
+                            `// Express:\napp.get('/.well-known/graystrike-verification.txt', (_req, res) => res.type('text/plain').send('${challenge.http_well_known.expected_body}'));\n\n# Nginx:\nlocation = /.well-known/graystrike-verification.txt { default_type text/plain; return 200 '${challenge.http_well_known.expected_body}'; }`,
+                          )
+                        }
+                      >
+                        {copiedId === "route" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        {copiedId === "route" ? "Route Copied" : "Copy Express / Nginx Route"}
+                      </button>
+                    </div>
+                  </div>
                   <pre className="gs-code-snippet">{challenge.http_well_known.expected_body}</pre>
                 </div>
               </div>
@@ -728,6 +794,32 @@ export default function DashboardWorkspace() {
                     <p>This result uses synthetic SQL/Command demo snippets. Click Quick Public Check above to inspect real live HTTP headers and SPF/DMARC on {auditResult.target_domain}.</p>
                   </div>
                 )}
+
+                {auditResult.comparison?.has_previous && (
+                  <div className="gs-finding-item" style={{ background: "var(--bg-mint-soft)", borderColor: "#8ee0b0" }}>
+                    <div className="gs-finding-head">
+                      <h3>
+                        Before vs After Progress: {auditResult.comparison.previous_score}/100 {"->"} {auditResult.security_score ?? auditResult.comparison.current_score}/100{" "}
+                        ({(auditResult.comparison.score_delta ?? 0) >= 0 ? `+${auditResult.comparison.score_delta ?? 0}` : auditResult.comparison.score_delta} pts)
+                      </h3>
+                      <span className="gs-pill gs-pill-green">
+                        {(auditResult.comparison.resolved_issues || []).length} Resolved Since Last Scan
+                      </span>
+                    </div>
+                    {(auditResult.comparison.resolved_issues || []).length > 0 ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
+                        {(auditResult.comparison.resolved_issues || []).map((item) => (
+                          <span className="gs-pill gs-pill-green" key={item.cwe}>
+                            RESOLVED · {item.title} ({item.cwe})
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p>Compared cleanly against the previous live scan on {auditResult.target_domain}.</p>
+                    )}
+                  </div>
+                )}
+
                 <div className="gs-score-box">
                   <div className="gs-score-left">
                     <div className={`gs-score-badge ${(auditResult.security_score ?? 85) >= 85 ? "gs-score-green" : (auditResult.security_score ?? 85) < 55 ? "gs-score-red" : "gs-score-amber"}`}>
@@ -743,7 +835,12 @@ export default function DashboardWorkspace() {
                             ? "Verified Deep Scan"
                             : "Live Public Check"}
                       </strong>
-                      <span>{auditResult.findings_count} findings inspected in {auditResult.audit_duration_seconds}s</span>
+                      <span>
+                        {auditResult.findings_count} findings inspected in {auditResult.audit_duration_seconds}s
+                        {auditResult.http_telemetry?.tls_telemetry?.tls_version
+                          ? ` · ${auditResult.http_telemetry.tls_telemetry.tls_version} (SSL ${auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "valid"}d left)`
+                          : ""}
+                      </span>
                     </div>
                   </div>
                   <div className="gs-action-row">
@@ -778,6 +875,21 @@ export default function DashboardWorkspace() {
                           <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--teal-deep)" }}>
                             <strong>Observed:</strong> <code>{f.evidence.observed_header}</code>
                           </p>
+                        )}
+                        {f.business_summary?.copy_fix && (
+                          <div style={{ marginTop: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", background: "var(--bg-sand)", padding: "8px 10px", borderRadius: "8px" }}>
+                            <code style={{ fontSize: "12px", wordBreak: "break-all", color: "var(--teal-deep)" }}>
+                              Fix: {f.business_summary.copy_fix}
+                            </code>
+                            <button
+                              type="button"
+                              className="gs-btn gs-btn-light-outline gs-btn-sm"
+                              onClick={() => copySnippet(`fix-${idx}`, f.business_summary!.copy_fix!)}
+                            >
+                              {copiedId === `fix-${idx}` ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                              {copiedId === `fix-${idx}` ? "Copied" : "Copy Fix"}
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))

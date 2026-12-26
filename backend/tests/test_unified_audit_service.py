@@ -664,3 +664,81 @@ def test_anti_bomb_anti_rebinding_and_meta_tag_verification():
                 verified = domain_verification_service.confirm_verification("https://shopify-owner.example.co.uk")
     assert verified["verified"] is True
     assert verified["method"] == "HTML_META_TAG"
+
+
+def test_before_after_rescans_comparison_and_demo_banner_pdf():
+    audit_telemetry_store.reset()
+    domain_verification_service.reset()
+    service = UnifiedAuditService()
+
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    first_headers = httpx.Headers([("x-powered-by", "Express")])
+    first_resp = MagicMock(spec=httpx.Response)
+    first_resp.is_redirect = False
+    first_resp.status_code = 200
+    first_resp.headers = first_headers
+    first_resp.text = "<html>Before</html>"
+
+    bad_cors = MagicMock(spec=httpx.Response)
+    bad_cors.status_code = 200
+    bad_cors.headers = httpx.Headers([("access-control-allow-origin", "*")])
+
+    second_headers = httpx.Headers([
+        ("strict-transport-security", "max-age=31536000"),
+        ("x-frame-options", "SAMEORIGIN"),
+        ("x-content-type-options", "nosniff"),
+    ])
+    second_resp = MagicMock(spec=httpx.Response)
+    second_resp.is_redirect = False
+    second_resp.status_code = 200
+    second_resp.headers = second_headers
+    second_resp.text = "<html>After</html>"
+
+    clean_cors = MagicMock(spec=httpx.Response)
+    clean_cors.status_code = 200
+    clean_cors.headers = httpx.Headers([])
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.side_effect = [first_resp, bad_cors, second_resp, clean_cors]
+            with patch("backend.app.services.real_url_scanner.dns.resolver.Resolver.resolve", side_effect=Exception("NX")):
+                first_audit = service.run_url_security_audit(
+                    AuditRequest(target_url="https://progress.example.co.uk", scan_mode="public", user_role="owner"),
+                    owner_org_id="org_progress_1",
+                )
+                second_audit = service.run_url_security_audit(
+                    AuditRequest(target_url="https://progress.example.co.uk", scan_mode="public", user_role="owner"),
+                    owner_org_id="org_progress_1",
+                )
+
+    assert first_audit["comparison"]["has_previous"] is False
+    comp = second_audit["comparison"]
+    assert comp["has_previous"] is True
+    assert comp["score_delta"] > 0
+    resolved_cwes = {r["cwe"] for r in comp["resolved_issues"]}
+    assert "CWE-942" in resolved_cwes
+    assert "CWE-319" in resolved_cwes
+
+    # Copy-paste fix snippet populated
+    assert second_audit["findings"][0]["business_summary"].get("copy_fix") is not None
+
+    test_app = FastAPI()
+    test_app.include_router(audit_api.router, prefix="/api/v1")
+    client = TestClient(test_app)
+    pdf_resp = client.post(
+        "/api/v1/audit/cyber-essentials-pack",
+        json={
+            "target_domain": "progress.example.co.uk",
+            "security_score": second_audit["security_score"],
+            "risk_band": second_audit["risk_band"],
+            "domain_verified": False,
+            "shield_active": False,
+            "scan_mode": "SANDBOX_DEMO_SIMULATION",
+            "comparison": comp,
+            "findings": second_audit["findings"],
+            "format": "pdf",
+        },
+    )
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF")

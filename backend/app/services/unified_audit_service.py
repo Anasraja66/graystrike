@@ -189,6 +189,7 @@ class UnifiedAuditService:
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
                 "is_https": live_scan["is_https"],
+                "tls_telemetry": live_scan.get("tls_telemetry"),
                 "discovered_endpoints_count": 0,
             }
             limitations = [
@@ -226,6 +227,7 @@ class UnifiedAuditService:
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
                 "is_https": live_scan["is_https"],
+                "tls_telemetry": live_scan.get("tls_telemetry"),
                 "discovered_endpoints_count": len(discovered_endpoints),
             }
             limitations = [
@@ -280,7 +282,7 @@ class UnifiedAuditService:
                 "unified_diff": unified_diff,
                 "smt_verified": smt_ok,
                 "z3_verdict": z3_verdict,
-                "business_summary": self._plain_english_summary(finding["cwe"], finding["title"], smt_ok),
+                "business_summary": self._plain_english_summary(finding["cwe"], finding["title"], smt_ok, domain=domain),
                 "regression_verification": self.regression_synthesizer.execute_regression_verification(
                     finding["cwe"], repaired_code or ""
                 ),
@@ -402,6 +404,16 @@ class UnifiedAuditService:
         }
 
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
+        comparison = (
+            audit_telemetry_store.compute_before_after_comparison(
+                target_domain=domain,
+                current_score=security_score,
+                current_findings=remediation_results,
+                owner_org_id=owner_org_id or "public",
+            )
+            if scan_mode_label != "SANDBOX_DEMO_SIMULATION"
+            else {"has_previous": False}
+        )
 
         response_payload = {
             "status": "AUDIT_COMPLETE_REMEDIATED" if ok_f else "AUDIT_COMPLETE_WITH_UNVERIFIED_ITEMS",
@@ -410,6 +422,7 @@ class UnifiedAuditService:
             "target_domain": domain,
             "security_score": security_score,
             "risk_band": risk_band,
+            "comparison": comparison,
             "domain_verification": domain_verif_status,
             "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
             "audit_duration_seconds": elapsed_sec,
@@ -464,58 +477,76 @@ class UnifiedAuditService:
         return score, band
 
     @staticmethod
-    def _plain_english_summary(cwe: str, fallback_title: str, smt_ok: bool) -> Dict[str, str]:
+    def _plain_english_summary(
+        cwe: str, fallback_title: str, smt_ok: bool, domain: str = "yourdomain.com"
+    ) -> Dict[str, str]:
         mapping = {
             "CWE-89": (
                 "Database lookup lacks input protection",
                 "Untrusted visitors could read or change private database records.",
+                "const [rows] = await db.execute('SELECT * FROM users WHERE id = ?', [req.query.id]);",
             ),
             "CWE-78": (
                 "Server command step accepts raw input",
                 "Crafted input could trigger unexpected commands on the server.",
+                "execFile('ping', ['-c', '4', validatedHost]); // Never pass shell=true",
             ),
             "CWE-942": (
                 "Website shares private data too openly",
                 "Untrusted external websites may read signed-in customer data.",
+                f'app.use(cors({{ origin: ["https://{domain}", "https://www.{domain}"], credentials: true }}));',
             ),
             "CWE-319": (
                 "Missing encrypted connection enforcement",
                 "Visitors could be downgraded to an unencrypted connection.",
+                'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;',
             ),
             "CWE-693": (
                 "Missing browser script-blocking shield",
                 "Your site lacks strict rules to stop unauthorized scripts in visitors' browsers.",
+                "res.setHeader('Content-Security-Policy', \"default-src 'self'; object-src 'none'; frame-ancestors 'self'\");",
             ),
             "CWE-1021": (
                 "Missing clickjacking frame protection",
                 "External pages could embed your site inside hidden click frames.",
+                "add_header X-Frame-Options \"SAMEORIGIN\" always;",
             ),
             "CWE-614": (
                 "Session cookie protection attributes incomplete",
                 "Login cookies are missing extra browser safeguards against theft.",
+                "res.cookie('session', val, { httpOnly: true, secure: true, sameSite: 'lax' });",
             ),
             "CWE-200": (
                 "Publicly visible server or setup details",
                 "Internal configuration hints or technology versions are exposed publicly.",
+                'app.disable("x-powered-by");  // Nginx: server_tokens off;',
             ),
             "CWE-538": (
                 "Exposed repository metadata file",
                 "Hidden version-control metadata is reachable from the public web.",
+                "location ~ /\\.git { deny all; return 404; }",
             ),
             "CWE-290": (
                 "Fake-email impersonation risk (SPF/DMARC missing)",
                 "Attackers could send spoofed emails pretending to come from your domain.",
+                f'Type: TXT | Name: _dmarc | Value: v=DMARC1; p=quarantine; rua=mailto:security@{domain}; adkim=r; aspf=r',
+            ),
+            "CWE-295": (
+                "SSL certificate expiry or legacy TLS risk",
+                "Visitors could face browser security warnings or weak TLS encryption.",
+                "ssl_protocols TLSv1.2 TLSv1.3;  # Renew certificate via certbot / Cloudflare",
             ),
         }
-        plain_title, business_impact = mapping.get(
+        plain_title, business_impact, copy_fix = mapping.get(
             cwe,
-            (fallback_title, "Security configuration can be strengthened in one click."),
+            (fallback_title, "Security configuration can be strengthened in one click.", ""),
         )
         quick_action = "Protection checked & safe" if smt_ok else "Can be protected in 1 click"
         return {
             "plain_title": plain_title,
             "business_impact": business_impact,
             "quick_action": quick_action,
+            "copy_fix": copy_fix,
         }
 
     def _demo_simulation_findings(self, target_url: str) -> List[Dict[str, Any]]:

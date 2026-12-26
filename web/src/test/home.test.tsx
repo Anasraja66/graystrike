@@ -24,6 +24,7 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByAltText(/dark-web attack probes with GrayStrike protection/i)).toBeInTheDocument();
     expect(screen.getByText(/Complete Website Health Check/i)).toBeInTheDocument();
     expect(screen.getByText(/Cyber Essentials Audit Packs/i)).toBeInTheDocument();
+    expect(screen.getByText(/Before & After Proof/i)).toBeInTheDocument();
     expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
   });
 

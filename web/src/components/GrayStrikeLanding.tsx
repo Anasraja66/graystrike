@@ -323,7 +323,7 @@ export default function GrayStrikeLanding() {
               </div>
               <div className="gs-showcase-caption">
                 <span>
-                  <strong>Live Dashboard + Mobile Alerts:</strong> Clear 0–100 score &amp; 1-click protection
+                  <strong>Before &amp; After Proof:</strong> Track score jumps (58/100 {"->"} 81/100) &amp; RESOLVED checks
                 </span>
                 <span>Sign in to open your full security workspace</span>
               </div>

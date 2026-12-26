@@ -5,7 +5,11 @@ security header inspection, cookie flag auditing, and CORS reflection checks.
 """
 
 from typing import Dict, Any, List, Optional, Tuple
+from datetime import datetime, timezone
+import email.utils
 import re
+import socket
+import ssl
 import time
 import urllib.parse
 import dns.resolver
@@ -52,8 +56,8 @@ class RealURLScanner:
         has_dmarc = False
         try:
             resolver = dns.resolver.Resolver()
-            resolver.timeout = 1.5
-            resolver.lifetime = 1.5
+            resolver.timeout = 3.0
+            resolver.lifetime = 3.0
             try:
                 for rdata in resolver.resolve(domain, "TXT"):
                     txt = str(rdata).lower()
@@ -99,6 +103,53 @@ class RealURLScanner:
             },
             "recommended_fix": "Publish SPF (v=spf1) and DMARC (v=DMARC1; p=quarantine) TXT records on your domain.",
         }
+
+    @staticmethod
+    def _check_tls_certificate(hostname: str, port: int = 443) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Passively inspects TLS protocol version and SSL certificate expiry without active probing."""
+        if not hostname or "." not in hostname:
+            return None, None
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((hostname, port), timeout=2.5) as raw_sock:
+                with ctx.wrap_socket(raw_sock, server_hostname=hostname) as tls_sock:
+                    tls_version = tls_sock.version() or "Unknown"
+                    cert = tls_sock.getpeercert() or {}
+            not_after = cert.get("notAfter")
+            days_remaining: Optional[int] = None
+            if isinstance(not_after, str) and not_after:
+                dt = datetime.fromtimestamp(email.utils.mktime_tz(email.utils.parsedate_tz(not_after)), tz=timezone.utc)
+                days_remaining = max(0, (dt - datetime.now(timezone.utc)).days)
+
+            telemetry = {
+                "tls_version": tls_version,
+                "ssl_expires_in_days": days_remaining,
+                "ssl_valid": days_remaining is None or days_remaining > 0,
+            }
+            finding: Optional[Dict[str, Any]] = None
+            if (days_remaining is not None and days_remaining <= 14) or tls_version in {"TLSv1", "TLSv1.1", "SSLv3"}:
+                finding = {
+                    "cwe": "CWE-295",
+                    "title": (
+                        f"SSL Certificate Expiring Soon ({days_remaining} days left)"
+                        if days_remaining is not None and days_remaining <= 14
+                        else f"Legacy TLS Protocol Active ({tls_version})"
+                    ),
+                    "severity": "HIGH" if (days_remaining == 0 or tls_version in {"TLSv1", "SSLv3"}) else "MEDIUM",
+                    "cvss": 7.4 if (days_remaining == 0) else 5.3,
+                    "location": f"https://{hostname}",
+                    "confidence": "HIGH",
+                    "reproduction_steps": [f"Complete TLS handshake to {hostname}:{port}"],
+                    "evidence": {
+                        "request": f"TLS Handshake {hostname}:{port}",
+                        "response_status": 200,
+                        "observed_header": f"TLS={tls_version}; ssl_expires_in_days={days_remaining}",
+                    },
+                    "recommended_fix": "Renew SSL certificate and restrict Nginx/CDN to TLSv1.2 and TLSv1.3 only.",
+                }
+            return telemetry, finding
+        except Exception:
+            return None, None
 
     def scan_target(
         self,
@@ -199,6 +250,14 @@ class RealURLScanner:
         if email_finding:
             findings.append(email_finding)
 
+        tls_info, tls_finding = (
+            self._check_tls_certificate(final_parsed.hostname or initial_host, final_parsed.port or 443)
+            if is_https
+            else (None, None)
+        )
+        if tls_finding:
+            findings.append(tls_finding)
+
         return {
             "scan_mode": "LIVE_HTTP_EASM_INSPECTION" if include_sensitive_probes else "PUBLIC_QUICK_HEALTH_CHECK",
             "authenticated_scan": bool(safe_auth),
@@ -208,6 +267,7 @@ class RealURLScanner:
             "redirect_chain": redirect_chain,
             "http_status": response.status_code,
             "is_https": is_https,
+            "tls_telemetry": tls_info,
             "response_headers": dict(response.headers),
             "discovered_endpoints": discovered_endpoints,
             "findings": findings,

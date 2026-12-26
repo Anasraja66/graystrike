@@ -111,6 +111,7 @@ class CyberEssentialsPackRequest(BaseModel):
     domain_verified: bool = Field(False, description="Whether DNS or HTTP domain ownership is verified")
     shield_active: bool = Field(False, description="Whether 1-Click Cloud WAF Shield is active")
     scan_mode: str = Field("PUBLIC_QUICK_HEALTH_CHECK", description="PUBLIC_QUICK_HEALTH_CHECK, LIVE_HTTP_EASM_INSPECTION, or SANDBOX_DEMO_SIMULATION")
+    comparison: Optional[Dict[str, Any]] = Field(None, description="Optional Before/After comparison from prior scan")
     findings: List[Dict[str, Any]] = Field(default_factory=list, description="Audit findings to summarize")
     format: Literal["pdf", "json"] = Field("pdf", description="Downloadable evidence format: pdf or json")
 
@@ -231,6 +232,7 @@ async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest) ->
         "report_type": "UK_CYBER_ESSENTIALS_EVIDENCE_PACK",
         "target_domain": domain_clean,
         "scan_mode": request.scan_mode,
+        "comparison": request.comparison,
         "generated_at_utc": generated_at,
         "security_score": request.security_score,
         "risk_band": request.risk_band,
@@ -294,6 +296,7 @@ async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest) ->
         shield_active=request.shield_active,
         receipt_hash=receipt_hash,
         scan_mode=html.escape(request.scan_mode),
+        comparison=request.comparison,
     )
     return Response(
         content=pdf_bytes,
