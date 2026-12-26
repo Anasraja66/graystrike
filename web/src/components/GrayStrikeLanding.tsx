@@ -4,15 +4,17 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   Loader2,
   LockKeyhole,
   RotateCcw,
   Shield,
-  ShieldCheck,
   Sparkles,
+  UserCheck,
 } from "lucide-react";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
@@ -132,6 +134,9 @@ const featureCards = [
 ];
 
 export default function GrayStrikeLanding() {
+  const [audience, setAudience] = useState<"business" | "team">("business");
+  const [featuresOpen, setFeaturesOpen] = useState(false);
+  const [region, setRegion] = useState<"UK" | "EU">("UK");
   const [website, setWebsite] = useState("");
   const [scanMessage, setScanMessage] = useState("");
   const [isScanning, setIsScanning] = useState(false);
@@ -333,31 +338,118 @@ export default function GrayStrikeLanding() {
 
   return (
     <main>
-      {/* Simple Floating Top Navbar */}
+      {/* Pennylane-Style Two-Tier Floating Header */}
       <header className="gs-header-wrap">
         <div className="gs-container">
-          <nav className="gs-nav" aria-label="Main navigation">
-            <Link className="gs-brand" href="/">
-              <span className="gs-brand-mark">
-                <Shield size={18} aria-hidden="true" />
-              </span>
-              <span>GrayStrike</span>
-            </Link>
+          <div className="gs-audience-bar">
+            <div className="gs-audience-tabs" role="tablist" aria-label="Choose view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={audience === "business"}
+                className={`gs-audience-tab${audience === "business" ? " gs-audience-tab-active" : ""}`}
+                onClick={() => setAudience("business")}
+              >
+                <UserCheck size={16} aria-hidden="true" />
+                <span>For businesses</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={audience === "team"}
+                className={`gs-audience-tab${audience === "team" ? " gs-audience-tab-active" : ""}`}
+                onClick={() => setAudience("team")}
+              >
+                <Building2 size={16} aria-hidden="true" />
+                <span>For security teams</span>
+              </button>
+            </div>
 
-            <div className="gs-nav-links">
-              <a href="#protection">Threat Defense</a>
-              <a href="#features">Features</a>
-              <Link href="/audit-console">Team Approvals</Link>
+            <Link href="/audit-console" className="gs-register-link">
+              Sign in / Register
+            </Link>
+          </div>
+
+          <nav className="gs-nav" aria-label="Main navigation">
+            <div className="gs-nav-left">
+              <Link className="gs-brand" href="/">
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
+                  <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
+                  <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
+                </svg>
+                <span>graystrike</span>
+              </Link>
+
+              <div className="gs-nav-links">
+                <button
+                  type="button"
+                  className="gs-nav-dropbtn"
+                  aria-expanded={featuresOpen}
+                  onClick={() => setFeaturesOpen((v) => !v)}
+                >
+                  <span>Features</span>
+                  <ChevronDown size={15} aria-hidden="true" />
+                </button>
+                <a href="#protection" onClick={() => setFeaturesOpen(false)}>Defense</a>
+                <a href="#features" onClick={() => setFeaturesOpen(false)}>Reports</a>
+                <Link href="/audit-console" onClick={() => setFeaturesOpen(false)}>Approvals</Link>
+              </div>
             </div>
 
             <div className="gs-nav-actions">
+              <button
+                type="button"
+                className="gs-region-pill"
+                aria-label="Toggle region standard"
+                onClick={() => setRegion((r) => (r === "UK" ? "EU" : "UK"))}
+                title={region === "UK" ? "UK Cyber Essentials Mode" : "EU NIS 2 Mode"}
+              >
+                {region === "UK" ? (
+                  <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" style={{ borderRadius: "2px", flexShrink: 0 }}>
+                    <rect width="20" height="14" fill="#012169" />
+                    <path d="M0 0L20 14M20 0L0 14" stroke="#ffffff" strokeWidth="2.4" />
+                    <path d="M0 0L20 14M20 0L0 14" stroke="#C8102E" strokeWidth="1.2" />
+                    <path d="M10 0V14M0 7H20" stroke="#ffffff" strokeWidth="3.8" />
+                    <path d="M10 0V14M0 7H20" stroke="#C8102E" strokeWidth="2.2" />
+                  </svg>
+                ) : (
+                  <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" style={{ borderRadius: "2px", flexShrink: 0 }}>
+                    <rect width="20" height="14" fill="#003399" />
+                    <circle cx="10" cy="7" r="4" fill="none" stroke="#FFCC00" strokeWidth="1.3" strokeDasharray="1.2 1.8" />
+                  </svg>
+                )}
+                <span>{region}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
               <button type="button" className="gs-btn gs-btn-dark-outline gs-btn-sm" onClick={handleRunDemo}>
-                Try Demo
+                Try instant demo
               </button>
               <a href="#scan-input" className="gs-btn gs-btn-primary gs-btn-sm">
-                Scan Website
+                Scan for free
               </a>
             </div>
+
+            {featuresOpen && (
+              <div className="gs-nav-dropdown">
+                <a href="#scan-input" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                  <strong>30-Second Health Check</strong>
+                  <span>Plain-English security score from 0 to 100 for websites you own.</span>
+                </a>
+                <a href="#protection" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                  <strong>1-Click Cloud Shield</strong>
+                  <span>Ready-made Cloudflare &amp; server rules to block attacks instantly.</span>
+                </a>
+                <a href="#features" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                  <strong>Cyber Essentials PDF</strong>
+                  <span>Download clear audit packs and signed evidence receipts in one click.</span>
+                </a>
+                <Link href="/audit-console" className="gs-drop-item" onClick={() => setFeaturesOpen(false)}>
+                  <strong>Team Approval Gate</strong>
+                  <span>Review verified fixes and approve or roll back changes safely.</span>
+                </Link>
+              </div>
+            )}
           </nav>
         </div>
       </header>
@@ -369,12 +461,27 @@ export default function GrayStrikeLanding() {
             <div>
               <div className="gs-eyebrow-pill">
                 <Sparkles aria-hidden="true" />
-                <span>Plain-English Website Security · Cyber Essentials Ready</span>
+                <span>
+                  {audience === "business"
+                    ? region === "UK"
+                      ? "Plain-English Website Security · UK Cyber Essentials Ready"
+                      : "Plain-English Website Security · EU NIS 2 Ready"
+                    : "Security Team Workspace · Verified Fix Review & Audit Trail"}
+                </span>
               </div>
 
               <h1 className="gs-hero-title">
-                Keep your website safe{" "}
-                <span className="gs-hero-accent">without security complexity.</span>
+                {audience === "business" ? (
+                  <>
+                    Keep your website safe{" "}
+                    <span className="gs-hero-accent">without security complexity.</span>
+                  </>
+                ) : (
+                  <>
+                    Verify website exposure{" "}
+                    <span className="gs-hero-accent">with human-gated approvals.</span>
+                  </>
+                )}
               </h1>
 
               <p className="gs-hero-sub">
