@@ -224,6 +224,7 @@ class ReportGenerator:
         findings: List[Dict[str, Any]],
         shield_active: bool = False,
         receipt_hash: str = "",
+        scan_mode: str = "PUBLIC_QUICK_HEALTH_CHECK",
     ) -> bytes:
         """Generates a plain-English UK Cyber Essentials Technical Evidence Pack PDF."""
         buffer = BytesIO()
@@ -282,12 +283,19 @@ class ReportGenerator:
         elements.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#00bd57"), spaceAfter=12))
 
         score_label = f"{security_score}/100 ({risk_band.replace('_', ' ').title()})"
+        if domain_verified:
+            verification_label = "Yes (Authorized Domain Owner — Verified Deep Scan)"
+        elif scan_mode == "SANDBOX_DEMO_SIMULATION":
+            verification_label = "DEMO SAMPLE ONLY (Simulated Data — Not Live Website Scan)"
+        else:
+            verification_label = "Public Quick Check (Real Live HTTP Headers & DNS SPF/DMARC)"
+
         summary_rows = [
             [Paragraph("<b>Website / Domain</b>", body_style), Paragraph(target_domain, body_style)],
             [Paragraph("<b>Security Score</b>", body_style), Paragraph(score_label, body_style)],
             [
-                Paragraph("<b>Ownership Verified</b>", body_style),
-                Paragraph("Yes (Authorized Domain Owner)" if domain_verified else "Sandbox / Pending Verification", body_style),
+                Paragraph("<b>Assessment Mode</b>", body_style),
+                Paragraph(verification_label, body_style),
             ],
             [
                 Paragraph("<b>Cloud Edge Shield</b>", body_style),
@@ -561,6 +569,7 @@ class ReportGenerator:
         findings: List[Dict[str, Any]],
         shield_active: bool = False,
         receipt_hash: str = "",
+        scan_mode: str = "PUBLIC_QUICK_HEALTH_CHECK",
     ) -> bytes:
         """Generates a plain-English UK Cyber Essentials Technical Evidence Pack PDF."""
         buffer = BytesIO()
@@ -619,12 +628,19 @@ class ReportGenerator:
         elements.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#00bd57"), spaceAfter=12))
 
         score_label = f"{security_score}/100 ({risk_band.replace('_', ' ').title()})"
+        if domain_verified:
+            verification_label = "Yes (Authorized Domain Owner — Verified Deep Scan)"
+        elif scan_mode == "SANDBOX_DEMO_SIMULATION":
+            verification_label = "DEMO SAMPLE ONLY (Simulated Data — Not Live Website Scan)"
+        else:
+            verification_label = "Public Quick Check (Real Live HTTP Headers & DNS SPF/DMARC)"
+
         summary_rows = [
             [Paragraph("<b>Website / Domain</b>", body_style), Paragraph(target_domain, body_style)],
             [Paragraph("<b>Security Score</b>", body_style), Paragraph(score_label, body_style)],
             [
-                Paragraph("<b>Ownership Verified</b>", body_style),
-                Paragraph("Yes (Authorized Domain Owner)" if domain_verified else "Sandbox / Pending Verification", body_style),
+                Paragraph("<b>Assessment Mode</b>", body_style),
+                Paragraph(verification_label, body_style),
             ],
             [
                 Paragraph("<b>Cloud Edge Shield</b>", body_style),

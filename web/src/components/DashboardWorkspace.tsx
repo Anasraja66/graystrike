@@ -43,6 +43,10 @@ type AuditFinding = {
   severity: string;
   location: string;
   smt_verified?: boolean;
+  evidence?: {
+    observed_header?: string;
+    note?: string;
+  };
   business_summary?: {
     plain_title?: string;
     business_impact?: string;
@@ -372,6 +376,7 @@ export default function DashboardWorkspace() {
         risk_band: auditResult.risk_band || "SOME_RISKS_FOUND",
         domain_verified: Boolean(auditResult.domain_verification?.verified),
         shield_active: Boolean(shieldResult),
+        scan_mode: auditResult.scan_mode || "PUBLIC_QUICK_HEALTH_CHECK",
         findings: auditResult.findings,
         format,
       }),
@@ -619,9 +624,9 @@ export default function DashboardWorkspace() {
             <p>End-to-end posture scanning, Cloud WAF defense, Z3 code repair, GitHub PR gating &amp; live CVE triage.</p>
           </div>
           <div className="gs-action-row">
-            <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("demo")}>
+            <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
               {scanLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
-              Quick Sandbox Audit
+              Run Quick Public Check
             </button>
           </div>
         </div>
@@ -714,6 +719,15 @@ export default function DashboardWorkspace() {
 
             {auditResult && (
               <>
+                {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION" && (
+                  <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
+                    <div className="gs-finding-head">
+                      <h3>Demo Simulation Only — Not Live Website Data</h3>
+                      <span className="gs-pill gs-pill-amber">Sample Showcase</span>
+                    </div>
+                    <p>This result uses synthetic SQL/Command demo snippets. Click Quick Public Check above to inspect real live HTTP headers and SPF/DMARC on {auditResult.target_domain}.</p>
+                  </div>
+                )}
                 <div className="gs-score-box">
                   <div className="gs-score-left">
                     <div className={`gs-score-badge ${(auditResult.security_score ?? 85) >= 85 ? "gs-score-green" : (auditResult.security_score ?? 85) < 55 ? "gs-score-red" : "gs-score-amber"}`}>
@@ -721,7 +735,14 @@ export default function DashboardWorkspace() {
                       <small>/ 100</small>
                     </div>
                     <div className="gs-score-meta">
-                      <strong>{auditResult.target_domain}</strong>
+                      <strong>
+                        {auditResult.target_domain} ·{" "}
+                        {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
+                          ? "Demo Sample"
+                          : auditResult.scan_mode === "LIVE_HTTP_EASM_INSPECTION"
+                            ? "Verified Deep Scan"
+                            : "Live Public Check"}
+                      </strong>
                       <span>{auditResult.findings_count} findings inspected in {auditResult.audit_duration_seconds}s</span>
                     </div>
                   </div>
@@ -753,6 +774,11 @@ export default function DashboardWorkspace() {
                         </div>
                         <h3>{f.business_summary?.plain_title || f.title}</h3>
                         <p>{f.business_summary?.business_impact || f.location}</p>
+                        {f.evidence?.observed_header && (
+                          <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--teal-deep)" }}>
+                            <strong>Observed:</strong> <code>{f.evidence.observed_header}</code>
+                          </p>
+                        )}
                       </div>
                     ))
                   )}
