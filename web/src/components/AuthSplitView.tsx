@@ -108,8 +108,8 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
             <h1>{mode === "signup" ? "Create your account" : "Sign in to GrayStrike"}</h1>
             <p>
               {mode === "signup"
-                ? "Launch your security workspace in seconds—scan sites you own, activate 1-click protection, and export Cyber Essentials packs."
-                : "Access your website posture score, GitHub PR scanner, live CVE threat triage, and team approval console."}
+                ? "Launch your security workspace in seconds—check sites you own, turn on 1-click protection, and download Cyber Essentials proof."
+                : "Check your website safety score, turn on 1-click protection, review code updates, or ask our team to fix issues."}
             </p>
           </div>
 
@@ -217,11 +217,11 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
 
             <div className="gs-auth-perks">
               <Check size={16} color="var(--emerald-text)" aria-hidden="true" />
-              <span>Instant workspace dashboard · Full A-to-Z security pipeline</span>
+              <span>Instant workspace dashboard · Plain-English website protection</span>
             </div>
 
             <p className="gs-auth-legal">
-              GrayStrike runs passive checks only on websites you own and keeps remediation branches gated behind human review.
+              GrayStrike runs safe checks without breaking your live site, and never changes code without your team&apos;s approval.
             </p>
           </form>
         </div>
@@ -239,12 +239,12 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
         </div>
 
         <div className="gs-auth-trust-bar">
-          <span className="gs-auth-trust-label">Built For Modern Security Teams &amp; Founders</span>
+          <span className="gs-auth-trust-label">Built For Business Owners &amp; Growing Teams</span>
           <div className="gs-auth-trust-logos">
             <span>UK Cyber Essentials</span>
-            <span>CISA KEV + EPSS</span>
-            <span>GitHub PR Gate</span>
-            <span>Cloudflare Shield</span>
+            <span>Live Risk Alerts</span>
+            <span>1-Click Shield</span>
+            <span>Team Fix Support</span>
           </div>
         </div>
       </div>

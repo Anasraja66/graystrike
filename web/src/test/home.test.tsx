@@ -47,7 +47,7 @@ describe("GrayStrike Next.js App", () => {
     render(<AuthSplitView initialMode="signup" />);
     expect(screen.getByRole("heading", { name: /Create your account/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
-    expect(screen.getByText(/CISA KEV \+ EPSS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Live Risk Alerts/i)).toBeInTheDocument();
   });
 
   it("renders Dashboard auth prompt when unauthenticated cleanly", () => {

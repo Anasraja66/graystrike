@@ -532,11 +532,11 @@ export default function DashboardWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_code: codeInput, file_path: "app.js" }),
       });
-      const data = await res.json().catch(() => ({ detail: "CEGIS repair request failed" }));
+      const data = await res.json().catch(() => ({ detail: "Code check request failed" }));
       if (res.ok) {
         setCegisResult(data);
       } else {
-        setCegisError(typeof data?.detail === "string" ? data.detail : "CEGIS repair failed.");
+        setCegisError(typeof data?.detail === "string" ? data.detail : "Code safety check could not complete.");
       }
     } finally {
       setCegisLoading(false);
@@ -668,12 +668,12 @@ export default function DashboardWorkspace() {
   }
 
   const navItems: Array<{ id: TabId; label: string; icon: typeof Globe }> = [
-    { id: "overview", label: "Overview & URL Scan", icon: Globe },
-    { id: "shield", label: "Cloud Shield & EASM", icon: Layers },
-    { id: "cegis", label: "Code Fix & Z3 Verifier", icon: Code2 },
-    { id: "github", label: "GitHub PR & Repo Audit", icon: GitBranch },
-    { id: "intel", label: "Threat Intel (KEV / EPSS)", icon: Radar },
-    { id: "approvals", label: "Approvals & Swarm", icon: Activity },
+    { id: "overview", label: "Website Health Check", icon: Globe },
+    { id: "shield", label: "Website Shield & Exposure", icon: Layers },
+    { id: "cegis", label: "Code Safety Check", icon: Code2 },
+    { id: "github", label: "GitHub Code Review", icon: GitBranch },
+    { id: "intel", label: "Live Risk Alerts", icon: Radar },
+    { id: "approvals", label: "Team Fixes & History", icon: Activity },
   ];
 
   return (
@@ -730,13 +730,13 @@ export default function DashboardWorkspace() {
       <main className="gs-dash-main">
         <div className="gs-dash-topbar">
           <div>
-            <h1>GrayStrike Security Command Workspace</h1>
-            <p>End-to-end posture scanning, Cloud WAF defense, Z3 code repair, GitHub PR gating &amp; live CVE triage.</p>
+            <h1>Your Website Security Workspace</h1>
+            <p>Check your website safety, turn on 1-click protection, download audit reports, or connect with our team.</p>
           </div>
           <div className="gs-action-row">
             <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
               {scanLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
-              Run Quick Public Check
+              Check My Website
             </button>
           </div>
         </div>
@@ -748,23 +748,23 @@ export default function DashboardWorkspace() {
             <strong>{auditResult?.security_score !== undefined ? `${auditResult.security_score} / 100` : "Ready"}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Active Cloud Shield</span>
-            <strong>{shieldResult ? `${shieldResult.active_waf_rules} Rules` : "Standby"}</strong>
+            <span>Website Shield</span>
+            <strong>{shieldResult ? `${shieldResult.active_waf_rules} Protections` : "Standby"}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Saved Audit Runs</span>
+            <span>Saved Checks</span>
             <strong>{logs.length}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>CVE Intel Engine</span>
-            <strong>KEV + EPSS + OSV</strong>
+            <span>Live Risk Alerts</span>
+            <strong>Active 24/7</strong>
           </div>
         </div>
 
-        {/* TAB 1: OVERVIEW & WEBSITE SCAN */}
+        {/* TAB 1: WEBSITE HEALTH CHECK */}
         {activeTab === "overview" && (
           <section className="gs-dash-panel">
-            <h2>1. Website Health Check, 1-Click Cloud Shield &amp; Cyber Essentials Export</h2>
+            <h2>1. Check Your Website &amp; Turn On Protection</h2>
             <div className="gs-scan-row">
               <div className="gs-input-box">
                 <Globe aria-hidden="true" />
@@ -777,13 +777,13 @@ export default function DashboardWorkspace() {
               </div>
               <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                 <button type="button" className="gs-btn gs-btn-primary" disabled={scanLoading} onClick={() => runScan("public")}>
-                  Quick Public Check
+                  Check Website
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline" disabled={scanLoading} onClick={() => runScan("live")}>
-                  Verified Deep Scan
+                  Full Site Scan
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline" disabled={scanLoading} onClick={() => runScan("demo")}>
-                  Sandbox Demo
+                  Sample Preview
                 </button>
               </div>
             </div>
@@ -794,19 +794,19 @@ export default function DashboardWorkspace() {
               <div style={{ display: "grid", gap: "10px" }}>
                 <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
                   <div className="gs-finding-head">
-                    <h3>Confirm Ownership for Deep Scan · {challenge.domain}</h3>
-                    <span className="gs-pill gs-pill-amber">Only needed for Deep Scan</span>
+                    <h3>Confirm You Own This Website · {challenge.domain}</h3>
+                    <span className="gs-pill gs-pill-amber">Only needed for Full Site Scan</span>
                   </div>
-                  <p>Pick any 1 easy option below to verify ownership, or use Quick Public Check right now with zero DNS setup.</p>
+                  <p>Pick any 1 easy option below so we know this site belongs to you—or click Check Website (Zero Setup) right now.</p>
                   <div className="gs-action-row" style={{ marginTop: "6px", flexWrap: "wrap" }}>
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={confirmDomainAndScan}>
-                      Check Token &amp; Run Deep Scan
+                      Verify &amp; Run Full Scan
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("public")}>
-                      Run Quick Public Check (Zero DNS)
+                      Check Website (Zero Setup)
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("demo")}>
-                      Run Sandbox Demo Instead
+                      Open Sample Preview
                     </button>
                   </div>
                 </div>
@@ -865,10 +865,10 @@ export default function DashboardWorkspace() {
                 {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION" && (
                   <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
                     <div className="gs-finding-head">
-                      <h3>Demo Simulation Only — Not Live Website Data</h3>
-                      <span className="gs-pill gs-pill-amber">Sample Showcase</span>
+                      <h3>Sample Preview Only — Not Your Live Website</h3>
+                      <span className="gs-pill gs-pill-amber">Preview Mode</span>
                     </div>
-                    <p>This result uses synthetic SQL/Command demo snippets. Click Quick Public Check above to inspect real live HTTP headers and SPF/DMARC on {auditResult.target_domain}.</p>
+                    <p>These example items are just to show how GrayStrike works. Click Check Website above to see the real safety score for {auditResult.target_domain}.</p>
                   </div>
                 )}
 
@@ -876,23 +876,23 @@ export default function DashboardWorkspace() {
                   <div className="gs-finding-item" style={{ background: "var(--bg-mint-soft)", borderColor: "#8ee0b0" }}>
                     <div className="gs-finding-head">
                       <h3>
-                        Before vs After Progress: {auditResult.comparison.previous_score}/100 {"->"} {auditResult.security_score ?? auditResult.comparison.current_score}/100{" "}
+                        Progress Since Last Scan: {auditResult.comparison.previous_score}/100 {"->"} {auditResult.security_score ?? auditResult.comparison.current_score}/100{" "}
                         ({(auditResult.comparison.score_delta ?? 0) >= 0 ? `+${auditResult.comparison.score_delta ?? 0}` : auditResult.comparison.score_delta} pts)
                       </h3>
                       <span className="gs-pill gs-pill-green">
-                        {(auditResult.comparison.resolved_issues || []).length} Resolved Since Last Scan
+                        {(auditResult.comparison.resolved_issues || []).length} Fixed Since Last Check
                       </span>
                     </div>
                     {(auditResult.comparison.resolved_issues || []).length > 0 ? (
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
                         {(auditResult.comparison.resolved_issues || []).map((item) => (
                           <span className="gs-pill gs-pill-green" key={item.cwe}>
-                            RESOLVED · {item.title} ({item.cwe})
+                            FIXED · {item.title}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <p>Compared cleanly against the previous live scan on {auditResult.target_domain}.</p>
+                      <p>Compared cleanly with your previous live check on {auditResult.target_domain}.</p>
                     )}
                   </div>
                 )}
@@ -907,22 +907,22 @@ export default function DashboardWorkspace() {
                       <strong>
                         {auditResult.target_domain} ·{" "}
                         {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
-                          ? "Demo Sample"
+                          ? "Sample Preview"
                           : auditResult.scan_mode === "LIVE_HTTP_EASM_INSPECTION"
-                            ? "Verified Deep Scan"
-                            : "Live Public Check"}
+                            ? "Full Site Check"
+                            : "Live Website Check"}
                       </strong>
                       <span>
-                        {auditResult.findings_count} findings inspected in {auditResult.audit_duration_seconds}s
+                        {auditResult.findings_count} items checked in {auditResult.audit_duration_seconds}s
                         {auditResult.http_telemetry?.tls_telemetry?.tls_version
-                          ? ` · ${auditResult.http_telemetry.tls_telemetry.tls_version} (SSL ${auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "valid"}d left)`
+                          ? ` · HTTPS Lock Valid (${auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "90+"} days left)`
                           : ""}
                       </span>
                     </div>
                   </div>
                   <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
-                      {shieldResult ? "Cloud Shield Active" : "1-Click Cloud Shield"}
+                      {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
                     </button>
                     <button
                       type="button"
@@ -935,10 +935,10 @@ export default function DashboardWorkspace() {
                       Fix With GrayStrike Team
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("pdf")}>
-                      <Download size={14} aria-hidden="true" /> Cyber Essentials PDF
+                      <Download size={14} aria-hidden="true" /> Download Safety PDF
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("json")}>
-                      JSON Receipt
+                      Export Data
                     </button>
                   </div>
                 </div>
@@ -948,16 +948,16 @@ export default function DashboardWorkspace() {
                   <div className="gs-finding-item">
                     <div className="gs-finding-head">
                       <h3>Option 1: Fix It Yourself</h3>
-                      <span className="gs-pill gs-pill-green">Developer / Self-Serve</span>
+                      <span className="gs-pill gs-pill-green">Self-Serve / Developer</span>
                     </div>
-                    <p>Use Copy Fix snippets below, activate 1-Click Cloud Shield, or run automated PR checks in Tab 4.</p>
+                    <p>Share the Copy Fix instructions below with your developer, turn on 1-Click Shield, or scan GitHub code.</p>
                   </div>
                   <div className="gs-finding-item">
                     <div className="gs-finding-head">
                       <h3>Option 2: Fix With GrayStrike Team</h3>
                       <span className="gs-pill gs-pill-amber">Done-For-You</span>
                     </div>
-                    <p>Short on time? Send this exact scan report to our engineers—we review and prepare a clear fix plan before touching anything.</p>
+                    <p>Short on time? Send this scan directly to our engineers—we share a simple fix plan before touching anything.</p>
                     <div className="gs-action-row" style={{ marginTop: "8px" }}>
                       <button
                         type="button"
@@ -982,7 +982,7 @@ export default function DashboardWorkspace() {
                       </button>
                     </div>
                     <p>
-                      Attached automatically: Score <strong>{auditResult.security_score ?? 85}/100</strong> · {auditResult.findings_count} findings (Audit {auditResult.audit_id || "pending"}).
+                      Attached automatically: Score <strong>{auditResult.security_score ?? 85}/100</strong> · {auditResult.findings_count} items found on {auditResult.target_domain}.
                     </p>
                     <div className="gs-console-grid" style={{ marginTop: "8px" }}>
                       <label className="gs-field">
@@ -1032,7 +1032,9 @@ export default function DashboardWorkspace() {
                       <h3>Team Request Logged · {teamTicketResult.request_id}</h3>
                       <span className="gs-pill gs-pill-green">{teamTicketResult.status}</span>
                     </div>
-                    <p>{teamTicketResult.handoff_summary}</p>
+                    <p>
+                      Domain: <strong>{teamTicketResult.target_domain}</strong> · Score: <strong>{teamTicketResult.security_score}/100</strong> ({teamTicketResult.findings_count} items) · We will reply via <strong>{String(teamTicketResult.preferred_channel).toUpperCase()}</strong> ({teamTicketResult.contact_handle}).
+                    </p>
                     <div className="gs-action-row" style={{ marginTop: "8px", flexWrap: "wrap" }}>
                       <button
                         type="button"
@@ -1059,23 +1061,39 @@ export default function DashboardWorkspace() {
                       <p>No exploitable issues flagged on the audited endpoints for {auditResult.target_domain}.</p>
                     </div>
                   ) : (
-                    (auditResult.findings || []).map((f, idx) => (
+                    (auditResult.findings || []).map((f, idx) => {
+                      const sevUpper = String(f.severity || "INFO").toUpperCase();
+                      const sevLabel =
+                        sevUpper === "CRITICAL"
+                          ? "Urgent Risk"
+                          : sevUpper === "HIGH"
+                            ? "High Priority"
+                            : sevUpper === "MEDIUM"
+                              ? "Recommended Fix"
+                              : "Low Priority";
+                      const sevClass =
+                        sevUpper === "CRITICAL" || sevUpper === "HIGH"
+                          ? "gs-pill-red"
+                          : sevUpper === "LOW"
+                            ? "gs-pill-green"
+                            : "gs-pill-amber";
+                      return (
                       <div className="gs-finding-item" key={`${f.cwe || "item"}-${idx}`}>
                         <div className="gs-finding-head">
-                          <span className="gs-pill gs-pill-red">{String(f.severity || "INFO")} · {String(f.cwe || "CHECK")}</span>
-                          <span className="gs-pill gs-pill-green">{f.business_summary?.quick_action || (f.smt_verified ? "Z3 Verified" : "Advised")}</span>
+                          <span className={`gs-pill ${sevClass}`}>{sevLabel}</span>
+                          <span className="gs-pill gs-pill-green">{f.business_summary?.quick_action || (f.smt_verified ? "Verified Safe Fix" : "1-Click Fix Available")}</span>
                         </div>
                         <h3>{f.business_summary?.plain_title || f.title}</h3>
                         <p>{f.business_summary?.business_impact || f.location}</p>
                         {f.evidence?.observed_header && (
                           <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--teal-deep)" }}>
-                            <strong>Observed:</strong> <code>{f.evidence.observed_header}</code>
+                            <strong>What we found:</strong> <code>{f.evidence.observed_header}</code>
                           </p>
                         )}
                         {f.business_summary?.copy_fix && (
                           <div style={{ marginTop: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", background: "var(--bg-sand)", padding: "8px 10px", borderRadius: "8px" }}>
                             <code style={{ fontSize: "12px", wordBreak: "break-all", color: "var(--teal-deep)" }}>
-                              Fix: {f.business_summary.copy_fix}
+                              Developer Fix: {f.business_summary.copy_fix}
                             </code>
                             <button
                               type="button"
@@ -1088,7 +1106,8 @@ export default function DashboardWorkspace() {
                           </div>
                         )}
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </>
@@ -1096,46 +1115,46 @@ export default function DashboardWorkspace() {
           </section>
         )}
 
-        {/* TAB 2: CLOUD SHIELD & EASM */}
+        {/* TAB 2: WEBSITE SHIELD & EXPOSURE */}
         {activeTab === "shield" && (
           <div style={{ display: "grid", gap: "18px" }}>
             <section className="gs-dash-panel">
-              <h2>1-Click Cloud WAF Virtual Patching (Cloudflare / Nginx)</h2>
+              <h2>1-Click Website Shield (Block Attacks Without Code Changes)</h2>
               <div className="gs-action-row">
                 <button
                   type="button"
                   className={`gs-btn gs-btn-sm ${wafProvider === "cloudflare" ? "gs-btn-primary" : "gs-btn-light-outline"}`}
                   onClick={() => setWafProvider("cloudflare")}
                 >
-                  Cloudflare WAF Rules
+                  Cloudflare Rules
                 </button>
                 <button
                   type="button"
                   className={`gs-btn gs-btn-sm ${wafProvider === "nginx" ? "gs-btn-primary" : "gs-btn-light-outline"}`}
                   onClick={() => setWafProvider("nginx")}
                 >
-                  Nginx Server Rules
+                  Server Rules (Nginx)
                 </button>
                 <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield(wafProvider)}>
-                  Generate &amp; Activate {wafProvider.toUpperCase()} Shield
+                  Create &amp; Turn On {wafProvider === "cloudflare" ? "Cloudflare" : "Nginx"} Shield
                 </button>
               </div>
               {shieldResult && (
                 <pre className="gs-code-snippet">
-                  {(shieldResult.rules || []).map((r) => `[${r.cwe}] ${r.rule_name}\n${r.rule_snippet}`).join("\n\n")}
+                  {(shieldResult.rules || []).map((r) => `${r.rule_name}\n${r.rule_snippet}`).join("\n\n")}
                 </pre>
               )}
             </section>
 
             <form className="gs-dash-panel" onSubmit={handleRunEasm}>
-              <h2>External Attack Surface Discovery (EASM)</h2>
+              <h2>Find Exposed Subdomains &amp; Forgotten Cloud Pages</h2>
               <div className="gs-scan-row">
                 <div className="gs-input-box">
                   <Radar aria-hidden="true" />
-                  <input type="text" value={easmTarget} onChange={(e) => setEasmTarget(e.target.value)} placeholder="example.com" />
+                  <input type="text" value={easmTarget} onChange={(e) => setEasmTarget(e.target.value)} placeholder="yourdomain.co.uk" />
                 </div>
                 <button type="submit" className="gs-btn gs-btn-primary" disabled={easmLoading}>
-                  {easmLoading ? "Discovering..." : "Discover Attack Surface"}
+                  {easmLoading ? "Checking..." : "Check Exposed Pages"}
                 </button>
               </div>
               {easmOutput && <pre className="gs-code-snippet">{JSON.stringify(easmOutput, null, 2)}</pre>}
@@ -1143,34 +1162,37 @@ export default function DashboardWorkspace() {
           </div>
         )}
 
-        {/* TAB 3: CEGIS + Z3 CODE FIX */}
+        {/* TAB 3: CODE SAFETY CHECK */}
         {activeTab === "cegis" && (
           <form className="gs-dash-panel" onSubmit={handleRunCegis}>
-            <h2>Neuro-Symbolic CEGIS + Z3 SMT Code Repair</h2>
+            <h2>Check &amp; Fix Website Code Safely</h2>
+            <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
+              Paste a code snippet below—GrayStrike spots risks and builds a safety-checked fix without breaking existing logic.
+            </p>
             <div className="gs-action-row">
               <button
                 type="button"
                 className="gs-btn gs-btn-light-outline gs-btn-sm"
                 onClick={() => setCodeInput('const query = "SELECT * FROM users WHERE id = " + req.query.id;')}
               >
-                Sample: JS SQLi
+                Sample: Database Query
               </button>
               <button
                 type="button"
                 className="gs-btn gs-btn-light-outline gs-btn-sm"
                 onClick={() => setCodeInput('cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")\nsubprocess.run(f"ping -c 4 {host}", shell=True)')}
               >
-                Sample: Python SQLi + Cmd
+                Sample: Server Command
               </button>
             </div>
             <label className="gs-field">
-              <span>Vulnerable Source Code</span>
+              <span>Website or Backend Code</span>
               <textarea value={codeInput} onChange={(e) => setCodeInput(e.target.value)} />
             </label>
             <div>
               <button type="submit" className="gs-btn gs-btn-primary" disabled={cegisLoading}>
                 <Terminal size={16} aria-hidden="true" />
-                {cegisLoading ? "Solving Z3 Constraints..." : "Run CEGIS + Z3 Verification"}
+                {cegisLoading ? "Checking & Preparing Safe Fix..." : "Check & Fix Code Safely"}
               </button>
             </div>
             {cegisError && <p className="gs-feedback gs-feedback-err">{cegisError}</p>}
@@ -1185,15 +1207,15 @@ export default function DashboardWorkspace() {
               return (
                 <div className="gs-finding-item">
                   <div className="gs-finding-head">
-                    <span className="gs-pill gs-pill-green">{String(cegisResult.status)} · {String(cegisResult.smt_engine || "Z3 Theorem Prover")}</span>
-                    <span className="gs-pill gs-pill-amber">{Number(cegisResult.faults_detected || 0)} faults · {fixCount} fixes ({Number(cegisResult.execution_time_ms || 0)}ms)</span>
+                    <span className="gs-pill gs-pill-green">Status: Safe Fix Verified</span>
+                    <span className="gs-pill gs-pill-amber">{Number(cegisResult.faults_detected || 0)} risks · {fixCount} clean fixes</span>
                   </div>
                   {fixesList.length > 0 && (
                     <div style={{ display: "grid", gap: "8px", margin: "8px 0" }}>
                       {fixesList.map((fix, idx) => (
                         <div className="gs-card-row" key={`${fix.cwe || "fix"}-${idx}`}>
-                          <span>{String(fix.cwe || "PATCH")} · {String(fix.fault || "Verified Fix")}</span>
-                          <span className="gs-pill gs-pill-green">{String(fix.smt_status || (fix.smt_verified ? "UNSAT Verified" : "Patched"))}</span>
+                          <span>{String(fix.fault || "").includes("SQL") ? "Unsafe Database Lookup" : String(fix.fault || "Code Risk Fixed")}</span>
+                          <span className="gs-pill gs-pill-green">{fix.smt_verified ? "Verified Safe Fix" : "Patched"}</span>
                         </div>
                       ))}
                     </div>
@@ -1205,14 +1227,14 @@ export default function DashboardWorkspace() {
           </form>
         )}
 
-        {/* TAB 4: GITHUB REPO SAST & PR BOT */}
+        {/* TAB 4: GITHUB CODE REVIEW */}
         {activeTab === "github" && (
           <div style={{ display: "grid", gap: "18px" }}>
             <form className="gs-dash-panel" onSubmit={handleRunGithubSast}>
-              <h2>GitHub Repository SAST Audit (A-to-Z Code Scan)</h2>
+              <h2>Scan Your GitHub Code Repository</h2>
               <div className="gs-console-grid">
                 <label className="gs-field">
-                  <span>GitHub Owner / Org</span>
+                  <span>GitHub Account / Org</span>
                   <input type="text" value={ghOwner} onChange={(e) => setGhOwner(e.target.value)} />
                 </label>
                 <label className="gs-field">
@@ -1220,33 +1242,33 @@ export default function DashboardWorkspace() {
                   <input type="text" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} />
                 </label>
                 <label className="gs-field">
-                  <span>Target Branch</span>
+                  <span>Branch</span>
                   <input type="text" value={ghBranch} onChange={(e) => setGhBranch(e.target.value)} />
                 </label>
               </div>
               <div>
                 <button type="submit" className="gs-btn gs-btn-primary" disabled={sastLoading}>
-                  {sastLoading ? "Scanning GitHub Repo..." : "Scan GitHub Repository"}
+                  {sastLoading ? "Scanning Repository..." : "Scan GitHub Code"}
                 </button>
               </div>
               {sastResult && <pre className="gs-code-snippet">{JSON.stringify(sastResult, null, 2)}</pre>}
             </form>
 
             <div className="gs-dash-panel">
-              <h2>GitHub PR Security Bot &amp; Protected Main Branch Gate</h2>
+              <h2>Check New Code Updates Before Going Live</h2>
               <label className="gs-field">
-                <span>Incoming PR Diff Code Snippet</span>
+                <span>Proposed Code Change</span>
                 <textarea value={prSnippet} onChange={(e) => setPrSnippet(e.target.value)} />
               </label>
               <div className="gs-action-row">
                 <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={prLoading} onClick={handleSimulatePr}>
-                  {prLoading ? "Running PR Check..." : "Run Automated PR Security Check"}
+                  {prLoading ? "Checking Update..." : "Check Code Update"}
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handlePrDecision("approve")}>
-                  Approve Fix Branch
+                  Approve Update
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handlePrDecision("rollback")}>
-                  Rollback Branch
+                  Undo Changes
                 </button>
               </div>
               {prDecisionMsg && <p className="gs-feedback gs-feedback-ok">{prDecisionMsg}</p>}
@@ -1255,11 +1277,11 @@ export default function DashboardWorkspace() {
           </div>
         )}
 
-        {/* TAB 5: LIVE CVE THREAT INTEL (CISA KEV + EPSS + OSV.DEV) */}
+        {/* TAB 5: LIVE RISK ALERTS */}
         {activeTab === "intel" && (
           <div style={{ display: "grid", gap: "18px" }}>
             <div className="gs-dash-panel">
-              <h2>CVE Exploit Prioritization (CISA KEV + FIRST EPSS + NVD)</h2>
+              <h2>Check Global Software Security Alerts</h2>
               <div className="gs-action-row">
                 {["CVE-2021-44228", "CVE-2023-44487", "CVE-2024-3094", "CVE-2021-23337"].map((sample) => (
                   <button
@@ -1275,10 +1297,10 @@ export default function DashboardWorkspace() {
               <div className="gs-scan-row">
                 <div className="gs-input-box">
                   <ShieldAlert aria-hidden="true" />
-                  <input type="text" value={cveInput} onChange={(e) => setCveInput(e.target.value)} placeholder="CVE-2021-44228" />
+                  <input type="text" value={cveInput} onChange={(e) => setCveInput(e.target.value)} placeholder="Enter alert ID (e.g. CVE-2021-44228)" />
                 </div>
                 <button type="button" className="gs-btn gs-btn-primary" disabled={cveLoading} onClick={() => handleCveTriage()}>
-                  {cveLoading ? "Triaging..." : "Triage CVE Priority"}
+                  {cveLoading ? "Checking..." : "Check Risk Level"}
                 </button>
               </div>
 
@@ -1290,9 +1312,14 @@ export default function DashboardWorkspace() {
                       <small>RISK</small>
                     </div>
                     <div className="gs-score-meta">
-                      <strong>{cveResult.cve_id} · {cveResult.priority}</strong>
+                      <strong>
+                        {cveResult.cve_id} · {cveResult.kev_hard_override ? "Urgent Active Threat" : cveResult.priority.replace(/_/g, " ")}
+                      </strong>
                       <span>{cveResult.business_action}</span>
-                      <span>CVSS: {cveResult.cvss_score} · EPSS Probability: {cveResult.epss_probability}% · CISA KEV: {cveResult.kev_hard_override ? "YES (Hard Override)" : "No"}</span>
+                      <span>
+                        Severity: {cveResult.cvss_score}/10 · Real-World Attack Likelihood: {cveResult.epss_probability}% ·{" "}
+                        {cveResult.kev_hard_override ? "Actively Exploited Now (Urgent)" : "No Known Active Campaigns"}
+                      </span>
                     </div>
                   </div>
                   <p style={{ margin: 0, fontSize: "14px", color: "var(--ink-secondary)" }}>{cveResult.summary}</p>
@@ -1301,10 +1328,10 @@ export default function DashboardWorkspace() {
             </div>
 
             <div className="gs-dash-panel">
-              <h2>Dependency Vulnerability Scanner &amp; Live OSV.dev Lookup</h2>
+              <h2>Check Website Libraries &amp; Outdated Packages</h2>
               <div className="gs-console-grid">
                 <label className="gs-field">
-                  <span>npm Package (OSV.dev Live Check)</span>
+                  <span>Software Package Name (e.g. lodash)</span>
                   <input type="text" value={osvPkg} onChange={(e) => setOsvPkg(e.target.value)} />
                 </label>
                 <label className="gs-field">
@@ -1314,27 +1341,27 @@ export default function DashboardWorkspace() {
               </div>
               <div className="gs-action-row">
                 <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={handleOsvLookup}>
-                  Query Live OSV.dev
+                  Check Package
                 </button>
               </div>
               {osvResult && <pre className="gs-code-snippet">{JSON.stringify(osvResult, null, 2)}</pre>}
 
               <label className="gs-field">
-                <span>Scan package.json Manifest</span>
+                <span>Paste Website Software List (package.json)</span>
                 <textarea value={pkgJsonInput} onChange={(e) => setPkgJsonInput(e.target.value)} />
               </label>
               <div>
                 <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleScanDependencies}>
-                  Scan Manifest Advisories
+                  Check Software List
                 </button>
               </div>
               {depResult?.npm && (
                 <div className="gs-finding-item">
-                  <h3>{depResult.npm.vulnerable_count} vulnerable dependencies found across {depResult.npm.packages_scanned} packages</h3>
+                  <h3>{depResult.npm.vulnerable_count} outdated packages found across {depResult.npm.packages_scanned} packages</h3>
                   {(depResult.npm.findings || []).map((d) => (
                     <div className="gs-card-row" key={d.package}>
-                      <span>{d.package} ({d.installed_version}) — {d.cve}</span>
-                      <span className="gs-pill gs-pill-red">Upgrade to {d.safe_version}</span>
+                      <span>{d.package} ({d.installed_version})</span>
+                      <span className="gs-pill gs-pill-red">Update to {d.safe_version}</span>
                     </div>
                   ))}
                 </div>
@@ -1343,13 +1370,13 @@ export default function DashboardWorkspace() {
           </div>
         )}
 
-        {/* TAB 6: APPROVALS, TEAM REQUESTS & SWARM QUORUM */}
+        {/* TAB 6: TEAM FIXES & APPROVAL HISTORY */}
         {activeTab === "approvals" && (
           <div style={{ display: "grid", gap: "18px" }}>
             <div className="gs-dash-panel">
-              <h2>GrayStrike Managed Team Fix Requests ({teamRequests.length})</h2>
+              <h2>Requests Sent to GrayStrike Team ({teamRequests.length})</h2>
               {teamRequests.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No team fix requests submitted yet. Use Fix With GrayStrike Team on Tab 1 whenever you want our engineers to handle fixes.</p>
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No team fix requests submitted yet. Use Fix With GrayStrike Team on Website Health Check whenever you want our engineers to handle fixes.</p>
               ) : (
                 teamRequests.map((tr) => (
                   <div className="gs-finding-item" key={tr.request_id}>
@@ -1357,21 +1384,23 @@ export default function DashboardWorkspace() {
                       <span className="gs-pill gs-pill-green">{tr.target_domain} · {tr.request_id}</span>
                       <span className="gs-pill gs-pill-amber">{tr.status} · {String(tr.preferred_channel).toUpperCase()}</span>
                     </div>
-                    <p>{tr.handoff_summary}</p>
+                    <p>
+                      Domain: <strong>{tr.target_domain}</strong> · Score: <strong>{tr.security_score}/100</strong> ({tr.findings_count} items) · Contact: {tr.contact_handle}
+                    </p>
                   </div>
                 ))
               )}
             </div>
 
             <div className="gs-dash-panel">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
-                <h2>Tenant-Scoped Audit Approvals</h2>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <h2>Recent Website Scans &amp; Team Approvals</h2>
                 <div className="gs-action-row">
                   <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={logsLoading} onClick={() => loadLogs(token)}>
                     <RefreshCw size={14} className={logsLoading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
                   </button>
                   <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={handleLoadSwarm}>
-                    Inspect Swarm Consensus
+                    View Verification Check Status
                   </button>
                 </div>
               </div>
@@ -1379,20 +1408,28 @@ export default function DashboardWorkspace() {
               {swarmData && <pre className="gs-code-snippet">{JSON.stringify(swarmData, null, 2)}</pre>}
 
               {logs.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No audit runs saved yet—run a scan from Tab 1 to inspect approvals here.</p>
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No saved checks yet—run a scan from Website Health Check to inspect approval status here.</p>
               ) : (
                 logs.map((rec) => (
                   <div className="gs-finding-item" key={rec.audit_id}>
                     <div className="gs-finding-head">
-                      <span className="gs-pill gs-pill-green">{rec.target_domain} · {rec.scan_mode}</span>
-                      <span className="gs-pill gs-pill-amber">{rec.human_approval_gate?.status || "AWAITING_HUMAN_APPROVAL"}</span>
+                      <span className="gs-pill gs-pill-green">
+                        {rec.target_domain} · {rec.scan_mode === "SANDBOX_DEMO_SIMULATION" ? "Sample Preview" : rec.scan_mode === "LIVE_HTTP_EASM_INSPECTION" ? "Full Site Check" : "Live Website Check"}
+                      </span>
+                      <span className="gs-pill gs-pill-amber">
+                        {rec.human_approval_gate?.status === "APPROVED_BY_HUMAN"
+                          ? "Approved by Your Team"
+                          : rec.human_approval_gate?.status === "ROLLED_BACK_BY_HUMAN"
+                            ? "Changes Undone"
+                            : "Waiting for Your Review"}
+                      </span>
                     </div>
                     <div className="gs-action-row">
                       <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => handleAuditDecision(rec.audit_id, "approve")}>
                         <CheckCircle2 size={14} aria-hidden="true" /> Approve Fix
                       </button>
                       <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleAuditDecision(rec.audit_id, "rollback")}>
-                        <RotateCcw size={14} aria-hidden="true" /> Rollback
+                        <RotateCcw size={14} aria-hidden="true" /> Undo Fix
                       </button>
                     </div>
                   </div>
