@@ -590,3 +590,77 @@ def test_business_security_score_and_cyber_essentials_pack_api():
     assert len(payload["receipt_sha256"]) == 64
     assert "certification_disclaimer" in payload
     assert payload["uk_cyber_essentials_controls"]["boundary_firewalls_gateways"] == "Protected"
+
+
+def test_quick_public_check_zero_dns_blocks_ssrf_and_checks_spf_dmarc():
+    domain_verification_service.reset()
+    service = UnifiedAuditService()
+
+    # SSRF must still block private IPs even in public quick check mode
+    blocked = service.run_url_security_audit(
+        AuditRequest(target_url="http://127.0.0.1:8001", scan_mode="public")
+    )
+    assert blocked["status"] == "BLOCKED_SSRF_RISK"
+
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    main_headers = httpx.Headers([("x-powered-by", "Express")])
+    main_resp = MagicMock(spec=httpx.Response)
+    main_resp.is_redirect = False
+    main_resp.status_code = 200
+    main_resp.headers = main_headers
+    main_resp.text = "<html><body>Hello Business</body></html>"
+
+    cors_resp = MagicMock(spec=httpx.Response)
+    cors_resp.status_code = 200
+    cors_resp.headers = httpx.Headers([])
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.side_effect = [main_resp, cors_resp]
+            with patch("backend.app.services.real_url_scanner.dns.resolver.Resolver.resolve", side_effect=Exception("NXDOMAIN")):
+                res = service.run_url_security_audit(
+                    AuditRequest(target_url="https://unverified-public.example.co.uk", scan_mode="public", user_role="owner")
+                )
+
+    assert res["scan_mode"] == "PUBLIC_QUICK_HEALTH_CHECK"
+    assert res["domain_verification"]["verified"] is False
+    assert res["domain_verification"]["method"] == "PUBLIC_QUICK_CHECK_NO_DNS"
+    # Active /.env or /.git/HEAD probes must NOT fire in public mode (only 2 gets: main + cors)
+    assert mock_client.get.call_count == 2
+    by_cwe = {f["cwe"]: f for f in res["findings"]}
+    assert "CWE-290" in by_cwe  # Missing SPF/DMARC caught passively
+
+
+def test_anti_bomb_anti_rebinding_and_meta_tag_verification():
+    domain_verification_service.reset()
+    oversized_resp = MagicMock(spec=httpx.Response)
+    oversized_resp.headers = httpx.Headers([("content-length", str(5 * 1024 * 1024))])
+    with pytest.raises(ValueError, match="security limit"):
+        SSRFGuard.extract_bounded_text(oversized_resp)
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]):
+        with pytest.raises(SSRFBlockedError, match="rebinding"):
+            SSRFGuard.reverify_dns_anti_rebinding("rebind.example.com", 443)
+
+    # HTML Meta Tag ownership verification
+    challenge = domain_verification_service.issue_challenge("https://shopify-owner.example.co.uk")
+    assert challenge["html_meta_tag"]["tag"].startswith('<meta name="graystrike-verify"')
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    not_found_resp = MagicMock(spec=httpx.Response)
+    not_found_resp.status_code = 404
+    not_found_resp.headers = httpx.Headers([])
+    not_found_resp.content = b""
+    meta_ok_resp = MagicMock(spec=httpx.Response)
+    meta_ok_resp.status_code = 200
+    meta_ok_resp.headers = httpx.Headers([])
+    meta_ok_resp.content = f'<html><head>{challenge["html_meta_tag"]["tag"]}</head></html>'.encode("utf-8")
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.domain_verification.dns.resolver.resolve", side_effect=Exception("No TXT")):
+            with patch("backend.app.services.domain_verification.httpx.Client") as mock_http:
+                mock_http.return_value.__enter__.return_value.get.side_effect = [not_found_resp, meta_ok_resp]
+                verified = domain_verification_service.confirm_verification("https://shopify-owner.example.co.uk")
+    assert verified["verified"] is True
+    assert verified["method"] == "HTML_META_TAG"

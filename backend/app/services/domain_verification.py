@@ -96,9 +96,14 @@ class DomainVerificationService:
                 "url": well_known_url,
                 "expected_body": challenge.token,
             },
+            "html_meta_tag": {
+                "tag": f'<meta name="graystrike-verify" content="{challenge.token}" />',
+                "url": challenge.normalized_url,
+            },
             "instructions": [
-                f"Option A (DNS TXT): Create a TXT record at {dns_host} with value '{challenge.token}'.",
-                f"Option B (HTTP File): Serve '{challenge.token}' at {well_known_url} with HTTP 200 OK.",
+                f"Option A (Meta Tag - Easiest): Add <meta name=\"graystrike-verify\" content=\"{challenge.token}\" /> inside <head> on {challenge.normalized_url}.",
+                f"Option B (DNS TXT): Create a TXT record at {dns_host} with value '{challenge.token}'.",
+                f"Option C (HTTP File): Serve '{challenge.token}' at {well_known_url} with HTTP 200 OK.",
             ],
         }
 
@@ -162,7 +167,8 @@ class DomainVerificationService:
                     validated.normalized_url,
                     headers={"User-Agent": "GrayStrike-DomainVerifier/1.0"},
                 )
-            if resp.status_code == 200 and expected_token in resp.text:
+            body = SSRFGuard.extract_bounded_text(resp, max_bytes=131_072)
+            if resp.status_code == 200 and expected_token in body:
                 return True, None
             return (
                 False,
@@ -172,6 +178,23 @@ class DomainVerificationService:
             raise
         except Exception as exc:
             return False, f"HTTP well-known check failed: {exc}"
+
+    def _check_html_meta_tag(self, target_url: str, expected_token: str) -> tuple[bool, Optional[str]]:
+        validated = SSRFGuard.validate_url(target_url, resolve_dns=True)
+        try:
+            with httpx.Client(timeout=6.0, follow_redirects=False) as client:
+                resp = client.get(
+                    validated.normalized_url,
+                    headers={"User-Agent": "GrayStrike-DomainVerifier/1.0"},
+                )
+            body = SSRFGuard.extract_bounded_text(resp, max_bytes=262_144)
+            if resp.status_code == 200 and "graystrike-verify" in body.lower() and expected_token in body:
+                return True, None
+            return False, f"HTML meta tag verification not found on {validated.normalized_url}."
+        except SSRFBlockedError:
+            raise
+        except Exception as exc:
+            return False, f"HTML meta tag check failed: {exc}"
 
     def confirm_verification(self, target_url_or_domain: str) -> Dict[str, Any]:
         info = self._normalize_target(target_url_or_domain, resolve_dns=True)
@@ -230,8 +253,14 @@ class DomainVerificationService:
             http_ok, http_err = self._check_http_well_known(well_known_url, challenge.token)
             if http_ok:
                 method = "HTTP_WELL_KNOWN"
-            elif http_err:
-                errors.append(http_err)
+            else:
+                if http_err:
+                    errors.append(http_err)
+                meta_ok, meta_err = self._check_html_meta_tag(info["normalized_url"], challenge.token)
+                if meta_ok:
+                    method = "HTML_META_TAG"
+                elif meta_err:
+                    errors.append(meta_err)
 
         if method:
             record = VerifiedDomainRecord(

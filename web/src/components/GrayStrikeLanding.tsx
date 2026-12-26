@@ -84,7 +84,7 @@ export default function GrayStrikeLanding() {
   const [region, setRegion] = useState<"UK" | "EU">("UK");
   const [website, setWebsite] = useState("");
 
-  function routeToWorkspace(mode: "live" | "demo", rawUrl?: string) {
+  function routeToWorkspace(mode: "live" | "public" | "demo", rawUrl?: string) {
     const raw = (rawUrl ?? website).trim();
     if (typeof window !== "undefined") {
       if (raw) {
@@ -103,7 +103,7 @@ export default function GrayStrikeLanding() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    routeToWorkspace("live", website);
+    routeToWorkspace("public", website);
   }
 
   function handleRunDemo() {

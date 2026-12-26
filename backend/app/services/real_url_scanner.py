@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import re
 import time
 import urllib.parse
+import dns.resolver
 import httpx
 
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError, SSRFValidationResult
@@ -16,11 +17,13 @@ from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError, SSRFVal
 class RealURLScanner:
     """
     Executes passive, non-destructive live HTTP security checks against external targets.
-    Every outbound request and redirect hop is enforced by SSRFGuard.
+    Every outbound request and redirect hop is enforced by SSRFGuard, bounded to 1 MB,
+    and re-checked against DNS rebinding.
     """
 
     MAX_REDIRECTS = 5
     TIMEOUT_SECONDS = 8.0
+    MAX_RESPONSE_BYTES = SSRFGuard.MAX_RESPONSE_BYTES
     UNTRUSTED_CORS_ORIGIN = "https://untrusted-audit-probe.example"
     ALLOWED_AUTH_HEADER_NAMES = {"authorization", "cookie", "x-api-key"}
 
@@ -40,20 +43,83 @@ class RealURLScanner:
             clean[key_norm] = val_str
         return clean
 
-    def scan_target(self, target_url: str, auth_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    @staticmethod
+    def _check_email_spoofing_posture(domain: str) -> Optional[Dict[str, Any]]:
+        """Passively inspects public SPF and DMARC DNS TXT records for email impersonation risk."""
+        if not domain or "." not in domain:
+            return None
+        has_spf = False
+        has_dmarc = False
+        try:
+            resolver = dns.resolver.Resolver()
+            resolver.timeout = 1.5
+            resolver.lifetime = 1.5
+            try:
+                for rdata in resolver.resolve(domain, "TXT"):
+                    txt = str(rdata).lower()
+                    if "v=spf1" in txt:
+                        has_spf = True
+                        break
+            except Exception:
+                pass
+            try:
+                for rdata in resolver.resolve(f"_dmarc.{domain}", "TXT"):
+                    txt = str(rdata).lower()
+                    if "v=dmarc1" in txt:
+                        has_dmarc = True
+                        break
+            except Exception:
+                pass
+        except Exception:
+            return None
+
+        if has_spf and has_dmarc:
+            return None
+
+        missing_parts = []
+        if not has_spf:
+            missing_parts.append("SPF")
+        if not has_dmarc:
+            missing_parts.append("DMARC")
+        return {
+            "cwe": "CWE-290",
+            "title": f"Email Spoofing Protection Incomplete ({' & '.join(missing_parts)} missing)",
+            "severity": "MEDIUM",
+            "cvss": 5.8,
+            "location": f"dns://{domain}",
+            "confidence": "HIGH",
+            "reproduction_steps": [
+                f"Query DNS TXT records for '{domain}' and '_dmarc.{domain}'",
+                f"Observed missing email authentication record(s): {', '.join(missing_parts)}",
+            ],
+            "evidence": {
+                "request": f"DNS TXT {domain} / _dmarc.{domain}",
+                "response_status": 200,
+                "observed_header": f"SPF={'present' if has_spf else 'MISSING'}, DMARC={'present' if has_dmarc else 'MISSING'}",
+            },
+            "recommended_fix": "Publish SPF (v=spf1) and DMARC (v=DMARC1; p=quarantine) TXT records on your domain.",
+        }
+
+    def scan_target(
+        self,
+        target_url: str,
+        auth_headers: Optional[Dict[str, str]] = None,
+        include_sensitive_probes: bool = True,
+    ) -> Dict[str, Any]:
         """
         Inspects the target URL safely and returns real observed HTTP evidence + findings.
-        Supports optional auth headers on same-origin target without forwarding credentials cross-origin.
+        Supports optional auth headers on verified same-origin targets without forwarding cross-origin.
         """
         t_start = time.time()
         validation: SSRFValidationResult = SSRFGuard.validate_url(target_url, resolve_dns=True)
         current_url = validation.normalized_url
         initial_host = validation.hostname
         redirect_chain: List[str] = [current_url]
-        safe_auth = self._sanitize_auth_headers(auth_headers)
+        safe_auth = self._sanitize_auth_headers(auth_headers) if include_sensitive_probes else {}
 
         response: Optional[httpx.Response] = None
         cors_probe_headers: Dict[str, str] = {}
+        bounded_html_body = ""
 
         base_headers = {
             "User-Agent": "GrayStrike-Security-Auditor/1.0 (+non-destructive-passive-audit)",
@@ -62,7 +128,11 @@ class RealURLScanner:
 
         with httpx.Client(timeout=self.TIMEOUT_SECONDS, follow_redirects=False, verify=True) as client:
             for _ in range(self.MAX_REDIRECTS + 1):
-                cur_host = (urllib.parse.urlparse(current_url).hostname or "").lower().rstrip(".")
+                parsed_cur = urllib.parse.urlparse(current_url)
+                cur_host = (parsed_cur.hostname or "").lower().rstrip(".")
+                cur_port = parsed_cur.port or (443 if parsed_cur.scheme == "https" else 80)
+                SSRFGuard.reverify_dns_anti_rebinding(cur_host, cur_port)
+
                 req_headers = {**base_headers, **safe_auth} if cur_host == initial_host else base_headers
                 resp = client.get(current_url, headers=req_headers)
                 if resp.is_redirect and "location" in resp.headers:
@@ -70,6 +140,7 @@ class RealURLScanner:
                     current_url = next_validation.normalized_url
                     redirect_chain.append(current_url)
                     continue
+                bounded_html_body = SSRFGuard.extract_bounded_text(resp, max_bytes=self.MAX_RESPONSE_BYTES)
                 response = resp
                 break
 
@@ -86,30 +157,35 @@ class RealURLScanner:
             except Exception:
                 cors_probe_headers = {k.lower(): v for k, v in response.headers.items()}
 
-            # Passive sensitive artifact checks (/.env and /.git/HEAD) strictly on verified origin
+            # Passive sensitive artifact checks (/.env and /.git/HEAD) strictly when verified deep scan is authorized
             exposed_artifacts: List[Dict[str, Any]] = []
-            origin_root = f"{urllib.parse.urlparse(current_url).scheme}://{urllib.parse.urlparse(current_url).netloc}"
-            for probe_path, artifact_kind in (("/.env", "ENV_FILE"), ("/.git/HEAD", "GIT_HEAD")):
-                try:
-                    probe_url = f"{origin_root}{probe_path}"
-                    SSRFGuard.validate_url(probe_url, resolve_dns=False)
-                    probe_resp = client.get(probe_url, headers=base_headers)
-                    if probe_resp.status_code == 200:
-                        body_preview = (probe_resp.text or "").strip()
-                        if artifact_kind == "ENV_FILE" and "<html" not in body_preview.lower() and re.search(
-                            r"^[A-Z0-9_]{3,}=[^\r\n]+", body_preview, re.MULTILINE
-                        ):
-                            exposed_artifacts.append({"path": probe_path, "cwe": "CWE-200", "evidence": "200 OK with dotenv KEY=VALUE entries"})
-                        elif artifact_kind == "GIT_HEAD" and body_preview.startswith("ref: refs/"):
-                            exposed_artifacts.append({"path": probe_path, "cwe": "CWE-538", "evidence": "200 OK exposing 'ref: refs/' git HEAD metadata"})
-                except Exception:
-                    break
+            if include_sensitive_probes:
+                origin_root = f"{urllib.parse.urlparse(current_url).scheme}://{urllib.parse.urlparse(current_url).netloc}"
+                for probe_path, artifact_kind in (("/.env", "ENV_FILE"), ("/.git/HEAD", "GIT_HEAD")):
+                    try:
+                        probe_url = f"{origin_root}{probe_path}"
+                        SSRFGuard.validate_url(probe_url, resolve_dns=False)
+                        probe_resp = client.get(probe_url, headers=base_headers)
+                        if probe_resp.status_code == 200:
+                            body_preview = SSRFGuard.extract_bounded_text(probe_resp, max_bytes=65_536).strip()
+                            if artifact_kind == "ENV_FILE" and "<html" not in body_preview.lower() and re.search(
+                                r"^[A-Z0-9_]{3,}=[^\r\n]+", body_preview, re.MULTILINE
+                            ):
+                                exposed_artifacts.append({"path": probe_path, "cwe": "CWE-200", "evidence": "200 OK with dotenv KEY=VALUE entries"})
+                            elif artifact_kind == "GIT_HEAD" and body_preview.startswith("ref: refs/"):
+                                exposed_artifacts.append({"path": probe_path, "cwe": "CWE-538", "evidence": "200 OK exposing 'ref: refs/' git HEAD metadata"})
+                    except Exception:
+                        break
 
         resp_headers = {k.lower(): v for k, v in response.headers.items()}
         final_parsed = urllib.parse.urlparse(current_url)
         is_https = final_parsed.scheme == "https"
 
-        discovered_endpoints = self._extract_passive_endpoints(current_url, response.text or "")
+        discovered_endpoints = (
+            self._extract_passive_endpoints(current_url, bounded_html_body)
+            if include_sensitive_probes
+            else []
+        )
         findings = self._analyze_http_posture(
             current_url=current_url,
             is_https=is_https,
@@ -119,9 +195,12 @@ class RealURLScanner:
             cors_headers=cors_probe_headers,
             exposed_artifacts=exposed_artifacts,
         )
+        email_finding = self._check_email_spoofing_posture(initial_host)
+        if email_finding:
+            findings.append(email_finding)
 
         return {
-            "scan_mode": "LIVE_HTTP_EASM_INSPECTION",
+            "scan_mode": "LIVE_HTTP_EASM_INSPECTION" if include_sensitive_probes else "PUBLIC_QUICK_HEALTH_CHECK",
             "authenticated_scan": bool(safe_auth),
             "validated_target": validation.normalized_url,
             "final_url": current_url,

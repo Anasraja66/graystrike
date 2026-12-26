@@ -363,9 +363,15 @@ a {
 }
 
 .gs-scan-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: 10px;
+}
+
+.gs-scan-row .gs-input-box {
+  flex: 1 1 260px;
+  min-width: 0;
 }
 
 .gs-input-box {
@@ -1465,6 +1471,7 @@ a {
 }
 
 .gs-dash-main {
+  min-width: 0;
   padding: 32px clamp(20px, 3.5vw, 44px) 60px;
   display: flex;
   flex-direction: column;

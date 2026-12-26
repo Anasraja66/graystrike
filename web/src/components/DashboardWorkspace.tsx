@@ -92,6 +92,7 @@ export default function DashboardWorkspace() {
     normalized_url: string;
     dns_txt_record: { host: string; value: string };
     http_well_known: { url: string; expected_body: string };
+    html_meta_tag?: { tag: string; url: string };
   } | null>(null);
   const [shieldResult, setShieldResult] = useState<{
     domain: string;
@@ -206,14 +207,20 @@ export default function DashboardWorkspace() {
     }
   }, [handleSignOut]);
 
-  const runScan = useCallback(async (mode: "live" | "demo", urlOverride?: string, tokenOverride?: string) => {
+  const runScan = useCallback(async (mode: "live" | "public" | "demo", urlOverride?: string, tokenOverride?: string) => {
     const clean = (urlOverride ?? scanUrl).trim();
     if (!clean) return;
     const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
     setScanUrl(normalized);
     setScanLoading(true);
     setChallenge(null);
-    setScanStatusMsg(mode === "demo" ? "Running sandbox security audit..." : "Checking domain ownership & running live scan...");
+    setScanStatusMsg(
+      mode === "demo"
+        ? "Running sandbox security audit..."
+        : mode === "public"
+          ? "Running zero-DNS Quick Public Health Check..."
+          : "Checking domain ownership & running verified deep scan...",
+    );
 
     const activeToken = tokenOverride ?? token;
     try {
@@ -301,7 +308,7 @@ export default function DashboardWorkspace() {
         window.sessionStorage.removeItem("gs_pending_scan_url");
         window.sessionStorage.removeItem("gs_pending_scan_mode");
         const chosenUrl = pendingUrl || "https://elixlumi.com";
-        const chosenMode = pendingMode === "demo" ? "demo" : "live";
+        const chosenMode = pendingMode === "demo" ? "demo" : pendingMode === "public" ? "public" : "live";
         setScanUrl(chosenUrl);
         void runScan(chosenMode, chosenUrl, saved);
       }
@@ -653,9 +660,12 @@ export default function DashboardWorkspace() {
                   placeholder="https://yourdomain.co.uk"
                 />
               </div>
-              <div className="gs-action-row">
-                <button type="button" className="gs-btn gs-btn-primary" disabled={scanLoading} onClick={() => runScan("live")}>
-                  Scan Live Site
+              <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
+                <button type="button" className="gs-btn gs-btn-primary" disabled={scanLoading} onClick={() => runScan("public")}>
+                  Quick Public Check
+                </button>
+                <button type="button" className="gs-btn gs-btn-light-outline" disabled={scanLoading} onClick={() => runScan("live")}>
+                  Verified Deep Scan
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline" disabled={scanLoading} onClick={() => runScan("demo")}>
                   Sandbox Demo
@@ -669,25 +679,34 @@ export default function DashboardWorkspace() {
               <div style={{ display: "grid", gap: "10px" }}>
                 <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
                   <div className="gs-finding-head">
-                    <h3>Confirm Ownership · {challenge.domain}</h3>
-                    <span className="gs-pill gs-pill-amber">Required once</span>
+                    <h3>Confirm Ownership for Deep Scan · {challenge.domain}</h3>
+                    <span className="gs-pill gs-pill-amber">Only needed for Deep Scan</span>
                   </div>
-                  <p>Add the DNS TXT record or upload the verification file below, then click Check Token &amp; Run Live Scan.</p>
-                  <div className="gs-action-row" style={{ marginTop: "6px" }}>
+                  <p>Pick any 1 easy option below to verify ownership, or use Quick Public Check right now with zero DNS setup.</p>
+                  <div className="gs-action-row" style={{ marginTop: "6px", flexWrap: "wrap" }}>
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={confirmDomainAndScan}>
-                      Check Token &amp; Run Live Scan
+                      Check Token &amp; Run Deep Scan
+                    </button>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("public")}>
+                      Run Quick Public Check (Zero DNS)
                     </button>
                     <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("demo")}>
                       Run Sandbox Demo Instead
                     </button>
                   </div>
                 </div>
+                {challenge.html_meta_tag && (
+                  <div className="gs-finding-item">
+                    <h3>Option 1 (Easiest): Paste 1-Line HTML Meta Tag in Site &lt;head&gt;</h3>
+                    <pre className="gs-code-snippet">{challenge.html_meta_tag.tag}</pre>
+                  </div>
+                )}
                 <div className="gs-finding-item">
-                  <h3>Option 1: Add DNS TXT Record ({challenge.dns_txt_record.host})</h3>
+                  <h3>Option 2: Add DNS TXT Record ({challenge.dns_txt_record.host})</h3>
                   <pre className="gs-code-snippet">{challenge.dns_txt_record.value}</pre>
                 </div>
                 <div className="gs-finding-item">
-                  <h3>Option 2: Place File ({challenge.http_well_known.url})</h3>
+                  <h3>Option 3: Place File ({challenge.http_well_known.url})</h3>
                   <pre className="gs-code-snippet">{challenge.http_well_known.expected_body}</pre>
                 </div>
               </div>

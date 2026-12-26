@@ -8,6 +8,7 @@ import dns.resolver
 from urllib.parse import urlparse
 import httpx
 from datetime import datetime, timezone
+from backend.app.services.ssrf_guard import is_ip_public_and_safe, BLOCKED_HOSTNAMES
 
 
 class EASMService:
@@ -149,6 +150,10 @@ class EASMService:
 
         # Resolve DNS A and CNAME without blocking the event loop
         cname_record, ip_addresses = await asyncio.to_thread(cls._resolve_dns_sync, hostname)
+        if hostname in BLOCKED_HOSTNAMES or hostname.endswith(".internal") or hostname.endswith(".local"):
+            return {"hostname": hostname, "is_alive": False, "is_shadow": False, "asset_type": "Blocked Internal", "takeover_risk": False}
+        if any(not is_ip_public_and_safe(ip)[0] for ip in ip_addresses):
+            return {"hostname": hostname, "is_alive": False, "is_shadow": False, "asset_type": "Blocked Private IP", "takeover_risk": False}
         if not ip_addresses and not cname_record:
             return {
                 "hostname": hostname,
@@ -164,17 +169,17 @@ class EASMService:
         takeover_risk = False
         takeover_service = None
 
-        # Detect dangling CNAME takeover risk
+        # Detect dangling CNAME takeover risk (redirects disabled so malicious targets cannot bounce to internal IPs)
         if cname_record:
             for service, sig in cls.SUBDOMAIN_TAKEOVER_SIGNATURES.items():
                 if service in cname_record:
                     # Verify if host actually serves the dangling error signature
                     try:
-                        async with httpx.AsyncClient(timeout=2.0, verify=False) as client:
-                            resp = await client.get(f"https://{hostname}", follow_redirects=True)
+                        async with httpx.AsyncClient(timeout=2.0, follow_redirects=False, verify=False) as client:
+                            resp = await client.get(f"https://{hostname}")
                             http_status = resp.status_code
                             server_banner = resp.headers.get("server") or resp.headers.get("x-powered-by") or "Cloudflare / Vercel"
-                            if sig.lower() in resp.text.lower():
+                            if sig.lower() in resp.text[:65_536].lower():
                                 takeover_risk = True
                                 takeover_service = service
                     except Exception:
@@ -183,8 +188,8 @@ class EASMService:
         # If not already tested, perform quick HEAD
         if not http_status:
             try:
-                async with httpx.AsyncClient(timeout=2.0, verify=False) as client:
-                    resp = await client.head(f"https://{hostname}", follow_redirects=True)
+                async with httpx.AsyncClient(timeout=2.0, follow_redirects=False, verify=False) as client:
+                    resp = await client.head(f"https://{hostname}")
                     http_status = resp.status_code
                     server_banner = resp.headers.get("server") or resp.headers.get("x-powered-by") or "Cloudflare / Vercel"
             except Exception:

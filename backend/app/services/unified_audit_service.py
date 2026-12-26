@@ -40,7 +40,7 @@ class AuditRequest(BaseModel):
     environment: Optional[str] = "ci_cd_sandbox"
     user_role: Optional[str] = "secops_admin"
     auto_remediate: Optional[bool] = True
-    scan_mode: Literal["live", "demo"] = "live"
+    scan_mode: Literal["live", "public", "demo"] = "live"
     require_verified_domain: bool = True
     auth_headers: Optional[Dict[str, str]] = None
     package_json_content: Optional[str] = None
@@ -70,7 +70,7 @@ class UnifiedAuditService:
         # Step 0: SSRF Guardrail (Mandatory even before policy checks)
         # ---------------------------------------------------------
         try:
-            resolve_dns = request.scan_mode == "live"
+            resolve_dns = request.scan_mode in {"live", "public"}
             ssrf_res = SSRFGuard.validate_url(raw_url, resolve_dns=resolve_dns)
             url = ssrf_res.normalized_url
             domain = ssrf_res.hostname
@@ -143,11 +143,11 @@ class UnifiedAuditService:
             domain_verif_status = {
                 "verified": False,
                 "domain": domain,
-                "method": "SANDBOX_DEMO_NO_TARGET_TRAFFIC",
+                "method": "PUBLIC_QUICK_CHECK_NO_DNS" if request.scan_mode == "public" else "SANDBOX_DEMO_NO_TARGET_TRAFFIC",
             }
 
         # ---------------------------------------------------------
-        # Step 3: Live URL Inspection vs Explicit Sandbox Demo Mode
+        # Step 3: Live URL Inspection vs Quick Public Check vs Demo
         # ---------------------------------------------------------
         discovered_endpoints: List[str] = []
         http_telemetry: Dict[str, Any] = {}
@@ -157,12 +157,48 @@ class UnifiedAuditService:
             discovered_findings = self._demo_simulation_findings(url)
             limitations = [
                 "SANDBOX_DEMO_SIMULATION mode used baseline synthetic AST vulnerabilities instead of live target traffic.",
-                "Switch scan_mode='live' for real HTTP security headers, CORS, cookie, and passive endpoint checks.",
+                "Switch scan_mode='live' for verified deep inspection or 'public' for zero-DNS posture check.",
+            ]
+        elif request.scan_mode == "public":
+            scan_mode_label = "PUBLIC_QUICK_HEALTH_CHECK"
+            try:
+                live_scan = self.url_scanner.scan_target(url, auth_headers=None, include_sensitive_probes=False)
+            except SSRFBlockedError as redirect_ssrf:
+                return {
+                    "status": "BLOCKED_SSRF_RISK",
+                    "layer": "SSRFGuard_Redirect",
+                    "error": str(redirect_ssrf),
+                    "target_url": url,
+                    "timestamp": time.time(),
+                }
+            except Exception as scan_err:
+                return {
+                    "status": "TARGET_UNREACHABLE",
+                    "scan_mode": scan_mode_label,
+                    "target_url": url,
+                    "target_domain": domain,
+                    "error": f"Public website health check could not connect: {scan_err}",
+                    "timestamp": time.time(),
+                }
+            discovered_findings = live_scan["findings"]
+            discovered_endpoints = []
+            http_telemetry = {
+                "final_url": live_scan["final_url"],
+                "authenticated_scan": False,
+                "resolved_ips": live_scan["resolved_ips"],
+                "redirect_chain": live_scan["redirect_chain"],
+                "http_status": live_scan["http_status"],
+                "is_https": live_scan["is_https"],
+                "discovered_endpoints_count": 0,
+            }
+            limitations = [
+                "Zero-DNS Quick Public Check inspects public HTTPS headers, cookies, CORS, and SPF/DMARC records only.",
+                "Confirm domain ownership (Meta Tag, DNS TXT, or .well-known file) for deep endpoint & secret probing.",
             ]
         else:
             scan_mode_label = "LIVE_HTTP_EASM_INSPECTION"
             try:
-                live_scan = self.url_scanner.scan_target(url, auth_headers=request.auth_headers)
+                live_scan = self.url_scanner.scan_target(url, auth_headers=request.auth_headers, include_sensitive_probes=True)
             except SSRFBlockedError as redirect_ssrf:
                 return {
                     "status": "BLOCKED_SSRF_RISK",
@@ -465,6 +501,10 @@ class UnifiedAuditService:
             "CWE-538": (
                 "Exposed repository metadata file",
                 "Hidden version-control metadata is reachable from the public web.",
+            ),
+            "CWE-290": (
+                "Fake-email impersonation risk (SPF/DMARC missing)",
+                "Attackers could send spoofed emails pretending to come from your domain.",
             ),
         }
         plain_title, business_impact = mapping.get(

@@ -84,6 +84,7 @@ class SSRFGuard:
     """
 
     ALLOWED_SCHEMES = {"http", "https"}
+    MAX_RESPONSE_BYTES = 1_048_576  # 1 MB strict cap against HTTP/gzip memory bombs
 
     @classmethod
     def validate_url(cls, raw_url: str, resolve_dns: bool = True) -> SSRFValidationResult:
@@ -163,3 +164,55 @@ class SSRFGuard:
         """Resolves a relative/absolute HTTP redirect Location header and enforces SSRF checks."""
         next_url = urllib.parse.urljoin(current_url, location_header.strip())
         return cls.validate_url(next_url, resolve_dns=True)
+
+    @classmethod
+    def reverify_dns_anti_rebinding(cls, hostname: str, port: int) -> List[str]:
+        """Re-verifies DNS A/AAAA resolution at fetch time so TTL=0 rebinding cannot switch to private IPs."""
+        if hostname in BLOCKED_HOSTNAMES or hostname.endswith(".internal") or hostname.endswith(".local"):
+            raise SSRFBlockedError(f"Blocked internal/reserved hostname: '{hostname}'.")
+        try:
+            ipaddress.ip_address(hostname)
+            safe, reason = is_ip_public_and_safe(hostname)
+            if not safe:
+                raise SSRFBlockedError(reason or f"Blocked IP: {hostname}")
+            return [hostname]
+        except ValueError:
+            pass
+
+        try:
+            addr_info = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise SSRFBlockedError(f"DNS re-verification failed for '{hostname}': {exc}") from exc
+
+        verified_ips: List[str] = []
+        for _, _, _, _, sockaddr in addr_info:
+            ip_str = sockaddr[0].split("%")[0]
+            if ip_str in verified_ips:
+                continue
+            safe, reason = is_ip_public_and_safe(ip_str)
+            if not safe:
+                raise SSRFBlockedError(f"DNS rebinding attempt blocked for '{hostname}' ({reason}).")
+            verified_ips.append(ip_str)
+        if not verified_ips:
+            raise SSRFBlockedError(f"No routable public IPs resolved for '{hostname}'.")
+        return verified_ips
+
+    @classmethod
+    def extract_bounded_text(cls, resp: object, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
+        """Enforces declared Content-Length and in-memory byte bounds on untrusted HTTP responses."""
+        headers = getattr(resp, "headers", None)
+        if headers is not None and hasattr(headers, "get"):
+            raw_len = headers.get("content-length")
+            if isinstance(raw_len, str) and raw_len.strip().isdigit() and int(raw_len.strip()) > max_bytes:
+                raise ValueError(f"Target response exceeded {max_bytes} byte security limit.")
+
+        raw_content = getattr(resp, "content", None)
+        if isinstance(raw_content, (bytes, bytearray)):
+            if len(raw_content) > max_bytes:
+                raise ValueError(f"Target response body exceeded {max_bytes} byte security limit.")
+            return bytes(raw_content).decode("utf-8", errors="replace")
+
+        raw_text = getattr(resp, "text", "")
+        if isinstance(raw_text, str):
+            return raw_text[:max_bytes]
+        return ""
