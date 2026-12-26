@@ -26,9 +26,9 @@ except ImportError:  # pragma: no cover - fallback when cwd is backend/
     from app.services.report_generator import ReportGenerator
 
 try:
-    from backend.app.core.config import settings
-except ImportError:  # pragma: no cover - fallback when cwd is backend/
     from app.core.config import settings
+except ImportError:  # pragma: no cover - fallback when PYTHONPATH only includes repo root
+    from backend.app.core.config import settings
 
 router = APIRouter(prefix="/audit", tags=["Autonomous Audit & Remediation"])
 bearer_scheme = HTTPBearer(auto_error=False)

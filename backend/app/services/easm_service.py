@@ -47,38 +47,69 @@ class EASMService:
         return clean
 
     @classmethod
+    def _resolve_dns_sync(cls, hostname: str) -> tuple[Optional[str], List[str]]:
+        """Runs blocking dnspython lookups inside a worker thread so the event loop stays responsive."""
+        ip_addresses: List[str] = []
+        cname_record: Optional[str] = None
+        resolver = dns.resolver.Resolver()
+        resolver.timeout = 1.2
+        resolver.lifetime = 1.5
+
+        try:
+            cname_answers = resolver.resolve(hostname, "CNAME")
+            for rdata in cname_answers:
+                cname_record = str(rdata.target).rstrip(".")
+        except Exception:
+            pass
+
+        try:
+            a_answers = resolver.resolve(hostname, "A")
+            for rdata in a_answers:
+                ip_addresses.append(str(rdata))
+        except Exception:
+            pass
+
+        return cname_record, ip_addresses
+
+    @classmethod
     async def discover_attack_surface(cls, target_host: str) -> Dict[str, Any]:
         """
-        Runs comprehensive, non-destructive external reconnaissance:
-        1. Enumerates subdomains via Certificate Transparency Logs & DNS resolution.
+        Runs fast, non-destructive external reconnaissance:
+        1. Enumerates subdomains via Certificate Transparency Logs & non-blocking DNS resolution.
         2. Inspects CNAME records for dangling subdomain takeover vulnerabilities.
-        3. Checks for associated shadow storage buckets (Supabase / S3).
+        3. Checks for associated shadow storage buckets (S3) concurrently.
         4. Profiles HTTP response status, server banners, and exposure severity.
         """
         apex_domain = cls.get_apex_domain(target_host)
-        discovered_hostnames: Set[str] = {target_host, apex_domain}
+        clean_host = target_host.lower().strip()
+        if "://" in clean_host:
+            clean_host = urlparse(clean_host).hostname or apex_domain
+        discovered_hostnames: Set[str] = {clean_host, apex_domain}
 
-        # 1. Certificate Transparency Log Query (crt.sh)
+        # 1. Fast Certificate Transparency Log Query (crt.sh) with quick fallback
         try:
-            async with httpx.AsyncClient(timeout=7.0) as client:
+            async with httpx.AsyncClient(timeout=3.0) as client:
                 crt_url = f"https://crt.sh/?q=%.{apex_domain}&output=json"
                 resp = await client.get(crt_url)
                 if resp.status_code == 200:
                     entries = resp.json()
-                    for entry in entries[:40]:
+                    for entry in entries[:25]:
                         name_val = entry.get("name_value", "")
                         for sub in name_val.split("\n"):
                             sub_clean = sub.strip().lower()
                             if sub_clean.endswith(apex_domain) and "*" not in sub_clean:
                                 discovered_hostnames.add(sub_clean)
         except Exception:
-            # Fallback to dictionary enumeration if crt.sh is slow or rate-limited
-            for prefix in cls.COMMON_SUBDOMAIN_PREFIXES[:8]:
+            for prefix in cls.COMMON_SUBDOMAIN_PREFIXES[:6]:
                 discovered_hostnames.add(f"{prefix}.{apex_domain}")
 
-        # 2. DNS & HTTP Profiling for each candidate hostname
-        asset_tasks = [cls._profile_asset(h, apex_domain) for h in list(discovered_hostnames)[:20]]
-        results = await asyncio.gather(*asset_tasks, return_exceptions=True)
+        # 2. Run DNS/HTTP profiling + S3 bucket discovery concurrently within tight timeouts
+        candidate_hosts = sorted(discovered_hostnames, key=lambda h: (h != apex_domain, len(h)))[:8]
+        asset_coros = [cls._profile_asset(h, apex_domain) for h in candidate_hosts]
+        results, bucket_asset = await asyncio.gather(
+            asyncio.gather(*asset_coros, return_exceptions=True),
+            cls._check_shadow_buckets(apex_domain),
+        )
 
         assets: List[Dict[str, Any]] = []
         takeover_risks: List[Dict[str, Any]] = []
@@ -89,12 +120,9 @@ class EASMService:
                 if r.get("takeover_risk"):
                     takeover_risks.append(r)
 
-        # 3. Check for Shadow Storage Buckets (e.g. Supabase / S3 bucket named after domain)
-        bucket_asset = await cls._check_shadow_buckets(apex_domain)
         if bucket_asset:
             assets.append(bucket_asset)
 
-        # Sort assets by risk priority: Critical/High risks first
         assets.sort(key=lambda x: (x.get("is_shadow", False) or x.get("takeover_risk", False)), reverse=True)
 
         return {
@@ -119,39 +147,20 @@ class EASMService:
         cname_record: Optional[str] = None
         is_shadow = any(k in hostname for k in ["staging", "dev", "test", "beta", "admin-internal", "vibe"])
 
-        # Resolve DNS A and CNAME
-        try:
-            resolver = dns.resolver.Resolver()
-            resolver.timeout = 2.0
-            resolver.lifetime = 2.0
-            
-            # CNAME lookup
-            try:
-                cname_answers = resolver.resolve(hostname, "CNAME")
-                for rdata in cname_answers:
-                    cname_record = str(rdata.target).rstrip(".")
-            except Exception:
-                pass
-
-            # A record lookup
-            a_answers = resolver.resolve(hostname, "A")
-            for rdata in a_answers:
-                ip_addresses.append(str(rdata))
-        except Exception:
-            # If DNS does not resolve, return offline unless it has a dangling CNAME
-            if not cname_record:
-                return {
-                    "hostname": hostname,
-                    "is_alive": False,
-                    "is_shadow": is_shadow,
-                    "asset_type": "Shadow / Staging" if is_shadow else "Offline Host",
-                    "takeover_risk": False
-                }
+        # Resolve DNS A and CNAME without blocking the event loop
+        cname_record, ip_addresses = await asyncio.to_thread(cls._resolve_dns_sync, hostname)
+        if not ip_addresses and not cname_record:
+            return {
+                "hostname": hostname,
+                "is_alive": False,
+                "is_shadow": is_shadow,
+                "asset_type": "Shadow / Staging" if is_shadow else "Offline Host",
+                "takeover_risk": False,
+            }
 
         # Check HTTP / HTTPS availability and Server Headers
         http_status: Optional[int] = None
         server_banner: str = "Unknown"
-        title: str = hostname
         takeover_risk = False
         takeover_service = None
 
@@ -161,8 +170,10 @@ class EASMService:
                 if service in cname_record:
                     # Verify if host actually serves the dangling error signature
                     try:
-                        async with httpx.AsyncClient(timeout=4.0, verify=False) as client:
+                        async with httpx.AsyncClient(timeout=2.0, verify=False) as client:
                             resp = await client.get(f"https://{hostname}", follow_redirects=True)
+                            http_status = resp.status_code
+                            server_banner = resp.headers.get("server") or resp.headers.get("x-powered-by") or "Cloudflare / Vercel"
                             if sig.lower() in resp.text.lower():
                                 takeover_risk = True
                                 takeover_service = service
@@ -172,7 +183,7 @@ class EASMService:
         # If not already tested, perform quick HEAD
         if not http_status:
             try:
-                async with httpx.AsyncClient(timeout=3.5, verify=False) as client:
+                async with httpx.AsyncClient(timeout=2.0, verify=False) as client:
                     resp = await client.head(f"https://{hostname}", follow_redirects=True)
                     http_status = resp.status_code
                     server_banner = resp.headers.get("server") or resp.headers.get("x-powered-by") or "Cloudflare / Vercel"
@@ -208,35 +219,40 @@ class EASMService:
 
     @classmethod
     async def _check_shadow_buckets(cls, apex_domain: str) -> Optional[Dict[str, Any]]:
-        """Checks if a public cloud storage bucket matching the company name exists."""
+        """Checks concurrently if a public cloud storage bucket matching the company name exists."""
         clean_name = apex_domain.split(".")[0].lower()
         test_buckets = [
             f"https://{clean_name}.s3.amazonaws.com",
             f"https://{clean_name}-assets.s3.amazonaws.com"
         ]
 
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            for b_url in test_buckets:
-                try:
-                    resp = await client.get(b_url)
-                    # S3 bucket exists if it returns ListBucketResult XML or AccessDenied
-                    if resp.status_code in (200, 403) and ("ListBucketResult" in resp.text or "AccessDenied" in resp.text):
-                        is_public = (resp.status_code == 200 and "ListBucketResult" in resp.text)
-                        return {
-                            "hostname": urlparse(b_url).hostname,
-                            "url": b_url,
-                            "apex_domain": apex_domain,
-                            "is_alive": True,
-                            "asset_type": "Cloud Storage Bucket",
-                            "ip_addresses": [],
-                            "cname": None,
-                            "http_status": resp.status_code,
-                            "server_banner": "Amazon S3",
-                            "is_shadow": True,
-                            "takeover_risk": False,
-                            "exposure": "CRITICAL: Public Bucket Listing" if is_public else "MEDIUM: Protected Bucket",
-                            "discovered_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                        }
-                except Exception:
-                    continue
+        async def _probe_bucket(client: httpx.AsyncClient, b_url: str) -> Optional[Dict[str, Any]]:
+            try:
+                resp = await client.get(b_url)
+                if resp.status_code in (200, 403) and ("ListBucketResult" in resp.text or "AccessDenied" in resp.text):
+                    is_public = (resp.status_code == 200 and "ListBucketResult" in resp.text)
+                    return {
+                        "hostname": urlparse(b_url).hostname,
+                        "url": b_url,
+                        "apex_domain": apex_domain,
+                        "is_alive": True,
+                        "asset_type": "Cloud Storage Bucket",
+                        "ip_addresses": [],
+                        "cname": None,
+                        "http_status": resp.status_code,
+                        "server_banner": "Amazon S3",
+                        "is_shadow": True,
+                        "takeover_risk": False,
+                        "exposure": "CRITICAL: Public Bucket Listing" if is_public else "MEDIUM: Protected Bucket",
+                        "discovered_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                    }
+            except Exception:
+                return None
+            return None
+
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            probes = await asyncio.gather(*[_probe_bucket(client, b_url) for b_url in test_buckets])
+        for hit in probes:
+            if hit:
+                return hit
         return None

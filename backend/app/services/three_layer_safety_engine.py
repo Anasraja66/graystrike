@@ -31,7 +31,10 @@ class UserAssuranceLayer:
     Contract: (A_U, Gamma_U)
     """
     def __init__(self, authorized_roles: Optional[List[str]] = None):
-        self.authorized_roles = set(authorized_roles or ["secops_admin", "ai_lead", "ci_cd_bot", "developer"])
+        self.authorized_roles = set(
+            authorized_roles
+            or ["owner", "admin", "analyst", "secops_admin", "ai_lead", "ci_cd_bot", "developer"]
+        )
         self.forbidden_patterns = [
             "DROP TABLE", "rm -rf", "eval(", "exec(", "shutil.rmtree('/'",
             "curl -X POST evil.com", "nc -e /bin/sh"

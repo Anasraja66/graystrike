@@ -365,7 +365,7 @@ export default function GrayStrikeLanding() {
               </button>
             </div>
 
-            <Link href="/audit-console" className="gs-register-link">
+            <Link href="/login" className="gs-register-link">
               Sign in / Register
             </Link>
           </div>
@@ -393,7 +393,7 @@ export default function GrayStrikeLanding() {
                 </button>
                 <a href="#protection" onClick={() => setFeaturesOpen(false)}>Defense</a>
                 <a href="#features" onClick={() => setFeaturesOpen(false)}>Reports</a>
-                <Link href="/audit-console" onClick={() => setFeaturesOpen(false)}>Approvals</Link>
+                <Link href="/dashboard" onClick={() => setFeaturesOpen(false)}>Dashboard</Link>
               </div>
             </div>
 
@@ -531,8 +531,8 @@ export default function GrayStrikeLanding() {
                   >
                     Try Instant Demo
                   </button>
-                  <Link href="/audit-console" className="gs-text-link">
-                    Open Team Approval Console
+                  <Link href="/signup" className="gs-btn gs-btn-light-outline gs-btn-sm">
+                    Open Security Dashboard
                   </Link>
                 </div>
 

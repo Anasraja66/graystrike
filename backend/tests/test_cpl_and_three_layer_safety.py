@@ -162,3 +162,20 @@ def test_empirical_bounds_calibration_from_logs():
     assert calibrated["sample_size"] == 2
     assert calibrated["verdicts_sampled"] == 4
     assert calibrated["B4_chain_rule_guarantee"] > 0.0
+
+
+def test_user_assurance_allows_workspace_owner_rejects_guest():
+    layer_u = UserAssuranceLayer()
+    ok_owner, gamma_owner = layer_u.verify(
+        intent_text="Run website security scan",
+        user_role="owner",
+    )
+    assert ok_owner is True
+    assert gamma_owner["status"] == "APPROVED"
+
+    ok_guest, gamma_guest = layer_u.verify(
+        intent_text="Run website security scan",
+        user_role="rogue_guest",
+    )
+    assert ok_guest is False
+    assert "not in authorized list" in gamma_guest["reason"]

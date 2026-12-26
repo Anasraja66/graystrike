@@ -1,0 +1,1011 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Activity,
+  CheckCircle2,
+  Code2,
+  Download,
+  GitBranch,
+  Globe,
+  Layers,
+  Loader2,
+  LogOut,
+  Radar,
+  RefreshCw,
+  RotateCcw,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+} from "lucide-react";
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
+const TOKEN_KEY = "gs_access_token";
+const USER_KEY = "gs_auth_user";
+
+type TabId = "overview" | "shield" | "cegis" | "github" | "intel" | "approvals";
+
+type AuthUser = {
+  id: string;
+  email: string;
+  full_name?: string;
+  org_id?: string;
+  org_name?: string;
+  role?: string;
+};
+
+type AuditFinding = {
+  cwe: string;
+  title: string;
+  severity: string;
+  location: string;
+  smt_verified?: boolean;
+  business_summary?: {
+    plain_title?: string;
+    business_impact?: string;
+    quick_action?: string;
+  };
+};
+
+type AuditResult = {
+  status: string;
+  scan_mode?: string;
+  target_url: string;
+  target_domain: string;
+  audit_duration_seconds: number;
+  findings_count: number;
+  security_score?: number;
+  risk_band?: string;
+  domain_verification?: { verified?: boolean; method?: string };
+  findings: AuditFinding[];
+};
+
+type AuditLogRecord = {
+  audit_id: string;
+  timestamp: number;
+  scan_mode: string;
+  target_domain: string;
+  status: string;
+  findings_count: number;
+  z3_verdicts: Array<{ cwe: string; z3_verdict: string; smt_verified: boolean }>;
+  agent_audit_log: Array<{ cwe: string; proposal_id: string; votes: Record<string, string>; quorum_decision: string }>;
+  human_approval_gate: { status: string; reviewer?: string };
+};
+
+export default function DashboardWorkspace() {
+  const router = useRouter();
+  const [hydrated, setHydrated] = useState(false);
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
+
+  // Overview / URL Scan state
+  const [scanUrl, setScanUrl] = useState("https://elixlumi.com");
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanStatusMsg, setScanStatusMsg] = useState("");
+  const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [challenge, setChallenge] = useState<{
+    domain: string;
+    normalized_url: string;
+    dns_txt_record: { host: string; value: string };
+    http_well_known: { url: string; expected_body: string };
+  } | null>(null);
+  const [shieldResult, setShieldResult] = useState<{
+    domain: string;
+    provider: string;
+    active_waf_rules: number;
+    rules: Array<{ cwe: string; rule_name: string; rule_snippet: string }>;
+  } | null>(null);
+
+  // Shield & EASM state
+  const [wafProvider, setWafProvider] = useState<"cloudflare" | "nginx">("cloudflare");
+  const [easmTarget, setEasmTarget] = useState("example.com");
+  const [easmLoading, setEasmLoading] = useState(false);
+  const [easmOutput, setEasmOutput] = useState<Record<string, unknown> | null>(null);
+
+  // CEGIS + Z3 Code Repair state
+  const [codeInput, setCodeInput] = useState(
+    'const query = "SELECT * FROM users WHERE id = " + req.query.id;',
+  );
+  const [cegisLoading, setCegisLoading] = useState(false);
+  const [cegisError, setCegisError] = useState("");
+  const [cegisResult, setCegisResult] = useState<{
+    status: string;
+    faults_detected: number;
+    fixes_applied:
+      | Array<{
+          cwe?: string;
+          line?: number;
+          fault?: string;
+          verified_patch?: string;
+          smt_status?: string;
+          smt_verified?: boolean;
+        }>
+      | number;
+    unified_diff: string;
+    execution_time_ms: number;
+    smt_engine: string;
+  } | null>(null);
+
+  // GitHub Repo SAST & PR Bot state
+  const [ghOwner, setGhOwner] = useState("Anasraja66");
+  const [ghRepo, setGhRepo] = useState("graystrike");
+  const [ghBranch, setGhBranch] = useState("main");
+  const [sastLoading, setSastLoading] = useState(false);
+  const [sastResult, setSastResult] = useState<Record<string, unknown> | null>(null);
+  const [prSnippet, setPrSnippet] = useState(
+    "const q = 'SELECT * FROM orders WHERE id = ' + req.query.orderId;",
+  );
+  const [prLoading, setPrLoading] = useState(false);
+  const [prResult, setPrResult] = useState<Record<string, unknown> | null>(null);
+  const [prDecisionMsg, setPrDecisionMsg] = useState("");
+
+  // CVE Threat Intel & Dependency Scan state
+  const [cveInput, setCveInput] = useState("CVE-2021-44228");
+  const [cveLoading, setCveLoading] = useState(false);
+  const [cveResult, setCveResult] = useState<{
+    cve_id: string;
+    composite_score: number;
+    priority: string;
+    kev_hard_override: boolean;
+    business_action: string;
+    cvss_score: number;
+    epss_probability: number;
+    summary: string;
+    sources: Record<string, string>;
+  } | null>(null);
+  const [pkgJsonInput, setPkgJsonInput] = useState(
+    '{\n  "dependencies": {\n    "lodash": "^4.17.15",\n    "axios": "1.5.0"\n  }\n}',
+  );
+  const [depResult, setDepResult] = useState<{
+    npm?: {
+      packages_scanned: number;
+      vulnerable_count: number;
+      findings: Array<{ package: string; installed_version: string; safe_version: string; cve: string; severity: string; summary: string }>;
+    };
+  } | null>(null);
+  const [osvPkg, setOsvPkg] = useState("lodash");
+  const [osvVer, setOsvVer] = useState("4.17.15");
+  const [osvResult, setOsvResult] = useState<Record<string, unknown> | null>(null);
+
+  // Approvals & Swarm state
+  const [logs, setLogs] = useState<AuditLogRecord[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [swarmData, setSwarmData] = useState<Record<string, unknown> | null>(null);
+
+  const handleSignOut = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(TOKEN_KEY);
+      window.sessionStorage.removeItem(USER_KEY);
+    }
+    setToken("");
+    setUser(null);
+    router.push("/login");
+  }, [router]);
+
+  const loadLogs = useCallback(async (authToken: string) => {
+    if (!authToken) return;
+    setLogsLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/logs?limit=20`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        handleSignOut();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setLogs(Array.isArray(data.logs) ? data.logs : []);
+      }
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [handleSignOut]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.sessionStorage.getItem(TOKEN_KEY) || "";
+    const rawUser = window.sessionStorage.getItem(USER_KEY);
+    if (saved) setToken(saved);
+    if (rawUser) {
+      try {
+        setUser(JSON.parse(rawUser) as AuthUser);
+      } catch {
+        // ignore bad JSON
+      }
+    }
+    setHydrated(true);
+
+    if (saved) {
+      fetch(`${API_BASE}/api/v1/auth/me`, {
+        headers: { Authorization: `Bearer ${saved}` },
+      })
+        .then(async (r) => {
+          if (r.status === 401) {
+            handleSignOut();
+            return;
+          }
+          if (r.ok) {
+            const me = (await r.json()) as AuthUser;
+            setUser(me);
+            window.sessionStorage.setItem(USER_KEY, JSON.stringify(me));
+          }
+        })
+        .catch(() => {
+          // keep local cached session profile if network check skipped
+        });
+      loadLogs(saved);
+    }
+  }, [handleSignOut, loadLogs]);
+
+  async function runScan(mode: "live" | "demo") {
+    const clean = scanUrl.trim();
+    if (!clean) return;
+    const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+    setScanUrl(normalized);
+    setScanLoading(true);
+    setChallenge(null);
+    setScanStatusMsg(mode === "demo" ? "Running sandbox security audit..." : "Checking domain ownership & running live scan...");
+
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/run-url-audit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          target_url: normalized,
+          client_name: user?.org_name || "Workspace Owner",
+          environment: "ci_cd_sandbox",
+          user_role: user?.role || "secops_admin",
+          auto_remediate: true,
+          scan_mode: mode,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const blocked = data?.detail?.status === "BLOCKED_UNVERIFIED_DOMAIN" ? data.detail : data;
+      if (res.status === 403 && blocked?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
+        setAuditResult(null);
+        setChallenge(blocked.challenge);
+        setScanStatusMsg(`Verify ownership of ${blocked.target_domain} for live checks, or run Sandbox Demo.`);
+        return;
+      }
+      if (!res.ok) {
+        setAuditResult(null);
+        setScanStatusMsg(typeof data?.detail === "string" ? data.detail : "Scan could not complete.");
+        return;
+      }
+      if (typeof data?.status === "string" && data.status.startsWith("BLOCKED_")) {
+        setAuditResult(null);
+        setScanStatusMsg(typeof data?.error === "string" ? data.error : `Scan blocked (${data.status}).`);
+        return;
+      }
+      setAuditResult({
+        ...(data as AuditResult),
+        findings: Array.isArray(data?.findings) ? data.findings : [],
+      });
+      setScanStatusMsg(`Scan finished in ${data?.audit_duration_seconds ?? 0}s — Score ${data?.security_score ?? 85}/100.`);
+      if (token) loadLogs(token);
+    } finally {
+      setScanLoading(false);
+    }
+  }
+
+  async function confirmDomainAndScan() {
+    if (!challenge) return;
+    setScanLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/verify-domain/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_url: challenge.normalized_url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.verified) {
+        await runScan("live");
+      } else {
+        setScanStatusMsg("Ownership record not found yet. Confirm DNS TXT / HTTP token and retry.");
+      }
+    } finally {
+      setScanLoading(false);
+    }
+  }
+
+  async function activateCloudShield(providerOverride?: "cloudflare" | "nginx") {
+    const target = auditResult?.target_url || scanUrl;
+    const provider = providerOverride || wafProvider;
+    const res = await fetch(`${API_BASE}/api/v1/audit/enable-cloud-shield`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target_url: target,
+        cwe_ids: (auditResult?.findings || []).map((f) => f.cwe),
+        provider,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setShieldResult({
+        ...data,
+        rules: Array.isArray(data?.rules) ? data.rules : [],
+      });
+      setScanStatusMsg(`Cloud Shield (${provider.toUpperCase()}) activated for ${data.domain}.`);
+    } else {
+      const errData = await res.json().catch(() => ({}));
+      setScanStatusMsg(typeof errData?.detail === "string" ? errData.detail : "Could not activate Cloud Shield.");
+    }
+  }
+
+  async function downloadPack(format: "pdf" | "json") {
+    if (!auditResult) return;
+    const res = await fetch(`${API_BASE}/api/v1/audit/cyber-essentials-pack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target_domain: auditResult.target_domain,
+        security_score: auditResult.security_score ?? 85,
+        risk_band: auditResult.risk_band || "SOME_RISKS_FOUND",
+        domain_verified: Boolean(auditResult.domain_verification?.verified),
+        shield_active: Boolean(shieldResult),
+        findings: auditResult.findings,
+        format,
+      }),
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `graystrike-cyber-essentials-${auditResult.target_domain}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleRunEasm(event: FormEvent) {
+    event.preventDefault();
+    setEasmLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/easm/discover`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ target: easmTarget.trim() }),
+      });
+      const data = await res.json().catch(() => ({ detail: "Request failed" }));
+      setEasmOutput(data as Record<string, unknown>);
+    } finally {
+      setEasmLoading(false);
+    }
+  }
+
+  async function handleRunCegis(event: FormEvent) {
+    event.preventDefault();
+    setCegisLoading(true);
+    setCegisError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/remediation/cegis-repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_code: codeInput, file_path: "app.js" }),
+      });
+      const data = await res.json().catch(() => ({ detail: "CEGIS repair request failed" }));
+      if (res.ok) {
+        setCegisResult(data);
+      } else {
+        setCegisError(typeof data?.detail === "string" ? data.detail : "CEGIS repair failed.");
+      }
+    } finally {
+      setCegisLoading(false);
+    }
+  }
+
+  async function handleRunGithubSast(event: FormEvent) {
+    event.preventDefault();
+    setSastLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/sast/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ owner: ghOwner.trim(), repo: ghRepo.trim(), branch: ghBranch.trim() || "main" }),
+      });
+      const data = await res.json().catch(() => ({ detail: "GitHub analysis error" }));
+      setSastResult(data as Record<string, unknown>);
+    } finally {
+      setSastLoading(false);
+    }
+  }
+
+  async function handleSimulatePr() {
+    setPrLoading(true);
+    setPrDecisionMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/github/simulate-pr-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repository: `${ghOwner}/${ghRepo}`,
+          pr_number: 42,
+          file_name: "src/api/orders.js",
+          code_snippet: prSnippet,
+        }),
+      });
+      if (res.ok) setPrResult(await res.json());
+    } finally {
+      setPrLoading(false);
+    }
+  }
+
+  async function handlePrDecision(decision: "approve" | "rollback") {
+    const branch = String((prResult as { remediation_branch?: string })?.remediation_branch || "graystrike/auto-fix-pr-42");
+    const res = await fetch(`${API_BASE}/api/v1/github/approve-pr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pr_number: 42,
+        remediation_branch: branch,
+        decision,
+        reviewer: user?.email || "owner@graystrike.local",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setPrDecisionMsg(`Recorded PR decision '${decision}' on branch '${branch}' (${data.status || res.status}).`);
+  }
+
+  async function handleCveTriage(targetCve?: string) {
+    const cve = (targetCve || cveInput).trim();
+    if (!cve) return;
+    setCveInput(cve);
+    setCveLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/intel/cve-triage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cve_id: cve }),
+      });
+      if (res.ok) setCveResult(await res.json());
+    } finally {
+      setCveLoading(false);
+    }
+  }
+
+  async function handleScanDependencies() {
+    const res = await fetch(`${API_BASE}/api/v1/audit/scan-dependencies`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ package_json_content: pkgJsonInput }),
+    });
+    if (res.ok) setDepResult(await res.json());
+  }
+
+  async function handleOsvLookup() {
+    const res = await fetch(`${API_BASE}/api/v1/intel/osv-package`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ecosystem: "npm", package_name: osvPkg.trim(), version: osvVer.trim() }),
+    });
+    if (res.ok) setOsvResult(await res.json());
+  }
+
+  async function handleLoadSwarm() {
+    const res = await fetch(`${API_BASE}/api/v1/remediation/swarm-telemetry`);
+    if (res.ok) setSwarmData(await res.json());
+  }
+
+  async function handleAuditDecision(auditId: string, decision: "approve" | "rollback") {
+    if (!token) return;
+    const res = await fetch(`${API_BASE}/api/v1/audit/${auditId}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ decision, reviewer: user?.email || "owner" }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as AuditLogRecord;
+      setLogs((prev) => prev.map((item) => (item.audit_id === auditId ? updated : item)));
+    }
+  }
+
+  if (hydrated && !token) {
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "var(--bg-sand)", padding: "24px" }}>
+        <div className="gs-dash-panel" style={{ maxWidth: "480px", textAlign: "center", alignItems: "center" }}>
+          <Shield size={36} color="var(--emerald-text)" aria-hidden="true" />
+          <h1>Sign in to open your GrayStrike Dashboard</h1>
+          <p style={{ margin: 0, color: "var(--ink-secondary)" }}>
+            Create an account or sign in to scan your domains, analyze GitHub repos, triage live CVEs, and approve fixes.
+          </p>
+          <div className="gs-action-row">
+            <Link href="/login" className="gs-btn gs-btn-primary">Sign In</Link>
+            <Link href="/signup" className="gs-btn gs-btn-light-outline">Create Account</Link>
+            <Link href="/" className="gs-btn gs-btn-light-outline">Home</Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const navItems: Array<{ id: TabId; label: string; icon: typeof Globe }> = [
+    { id: "overview", label: "Overview & URL Scan", icon: Globe },
+    { id: "shield", label: "Cloud Shield & EASM", icon: Layers },
+    { id: "cegis", label: "Code Fix & Z3 Verifier", icon: Code2 },
+    { id: "github", label: "GitHub PR & Repo Audit", icon: GitBranch },
+    { id: "intel", label: "Threat Intel (KEV / EPSS)", icon: Radar },
+    { id: "approvals", label: "Approvals & Swarm", icon: Activity },
+  ];
+
+  return (
+    <div className="gs-dash-shell">
+      {/* Left Navigation Sidebar */}
+      <aside className="gs-dash-sidebar" aria-label="Dashboard modules">
+        <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+          <Link className="gs-brand" href="/">
+            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
+              <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
+              <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
+            </svg>
+            <span>graystrike</span>
+          </Link>
+
+          <div className="gs-dash-org">
+            <strong>{user?.org_name || "Security Workspace"}</strong>
+            <span>{user?.email || "Authenticated Member"}</span>
+            <span className="gs-pill gs-pill-green" style={{ marginTop: "8px" }}>
+              {String(user?.role || "owner").toUpperCase()}
+            </span>
+          </div>
+
+          <nav className="gs-dash-nav">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`gs-dash-tab${activeTab === item.id ? " gs-dash-tab-active" : ""}`}
+                  onClick={() => setActiveTab(item.id)}
+                >
+                  <Icon size={17} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <Link href="/" className="gs-btn gs-btn-dark-outline gs-btn-sm">
+            Public Website
+          </Link>
+          <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleSignOut}>
+            <LogOut size={15} aria-hidden="true" /> Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Fluid Dashboard Workspace */}
+      <main className="gs-dash-main">
+        <div className="gs-dash-topbar">
+          <div>
+            <h1>GrayStrike Security Command Workspace</h1>
+            <p>End-to-end posture scanning, Cloud WAF defense, Z3 code repair, GitHub PR gating &amp; live CVE triage.</p>
+          </div>
+          <div className="gs-action-row">
+            <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("demo")}>
+              {scanLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
+              Quick Sandbox Audit
+            </button>
+          </div>
+        </div>
+
+        {/* Workspace KPI Row */}
+        <div className="gs-dash-kpi-grid">
+          <div className="gs-kpi-card">
+            <span>Latest Website Score</span>
+            <strong>{auditResult?.security_score !== undefined ? `${auditResult.security_score} / 100` : "Ready"}</strong>
+          </div>
+          <div className="gs-kpi-card">
+            <span>Active Cloud Shield</span>
+            <strong>{shieldResult ? `${shieldResult.active_waf_rules} Rules` : "Standby"}</strong>
+          </div>
+          <div className="gs-kpi-card">
+            <span>Saved Audit Runs</span>
+            <strong>{logs.length}</strong>
+          </div>
+          <div className="gs-kpi-card">
+            <span>CVE Intel Engine</span>
+            <strong>KEV + EPSS + OSV</strong>
+          </div>
+        </div>
+
+        {/* TAB 1: OVERVIEW & WEBSITE SCAN */}
+        {activeTab === "overview" && (
+          <section className="gs-dash-panel">
+            <h2>1. Website Health Check, 1-Click Cloud Shield &amp; Cyber Essentials Export</h2>
+            <div className="gs-scan-row">
+              <div className="gs-input-box">
+                <Globe aria-hidden="true" />
+                <input
+                  type="text"
+                  value={scanUrl}
+                  onChange={(e) => setScanUrl(e.target.value)}
+                  placeholder="https://yourdomain.co.uk"
+                />
+              </div>
+              <div className="gs-action-row">
+                <button type="button" className="gs-btn gs-btn-primary" disabled={scanLoading} onClick={() => runScan("live")}>
+                  Scan Live Site
+                </button>
+                <button type="button" className="gs-btn gs-btn-light-outline" disabled={scanLoading} onClick={() => runScan("demo")}>
+                  Sandbox Demo
+                </button>
+              </div>
+            </div>
+
+            {scanStatusMsg && <p className="gs-feedback gs-feedback-ok">{scanStatusMsg}</p>}
+
+            {challenge && (
+              <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
+                <h3>Domain Ownership Required: {challenge.domain}</h3>
+                <p>DNS TXT ({challenge.dns_txt_record.host}): <code>{challenge.dns_txt_record.value}</code></p>
+                <div className="gs-action-row">
+                  <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={confirmDomainAndScan}>
+                    Check Token &amp; Run Live Scan
+                  </button>
+                  <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => runScan("demo")}>
+                    Run Sandbox Demo Instead
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {auditResult && (
+              <>
+                <div className="gs-score-box">
+                  <div className="gs-score-left">
+                    <div className={`gs-score-badge ${(auditResult.security_score ?? 85) >= 85 ? "gs-score-green" : (auditResult.security_score ?? 85) < 55 ? "gs-score-red" : "gs-score-amber"}`}>
+                      {auditResult.security_score ?? 85}
+                      <small>/ 100</small>
+                    </div>
+                    <div className="gs-score-meta">
+                      <strong>{auditResult.target_domain}</strong>
+                      <span>{auditResult.findings_count} findings inspected in {auditResult.audit_duration_seconds}s</span>
+                    </div>
+                  </div>
+                  <div className="gs-action-row">
+                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
+                      {shieldResult ? "Cloud Shield Active" : "1-Click Cloud Shield"}
+                    </button>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("pdf")}>
+                      <Download size={14} aria-hidden="true" /> Cyber Essentials PDF
+                    </button>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("json")}>
+                      JSON Receipt
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gap: "10px" }}>
+                  {(auditResult.findings || []).length === 0 ? (
+                    <div className="gs-finding-item">
+                      <h3>No critical issues detected in checked controls</h3>
+                      <p>No exploitable issues flagged on the audited endpoints for {auditResult.target_domain}.</p>
+                    </div>
+                  ) : (
+                    (auditResult.findings || []).map((f, idx) => (
+                      <div className="gs-finding-item" key={`${f.cwe || "item"}-${idx}`}>
+                        <div className="gs-finding-head">
+                          <span className="gs-pill gs-pill-red">{String(f.severity || "INFO")} · {String(f.cwe || "CHECK")}</span>
+                          <span className="gs-pill gs-pill-green">{f.business_summary?.quick_action || (f.smt_verified ? "Z3 Verified" : "Advised")}</span>
+                        </div>
+                        <h3>{f.business_summary?.plain_title || f.title}</h3>
+                        <p>{f.business_summary?.business_impact || f.location}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {/* TAB 2: CLOUD SHIELD & EASM */}
+        {activeTab === "shield" && (
+          <div style={{ display: "grid", gap: "18px" }}>
+            <section className="gs-dash-panel">
+              <h2>1-Click Cloud WAF Virtual Patching (Cloudflare / Nginx)</h2>
+              <div className="gs-action-row">
+                <button
+                  type="button"
+                  className={`gs-btn gs-btn-sm ${wafProvider === "cloudflare" ? "gs-btn-primary" : "gs-btn-light-outline"}`}
+                  onClick={() => setWafProvider("cloudflare")}
+                >
+                  Cloudflare WAF Rules
+                </button>
+                <button
+                  type="button"
+                  className={`gs-btn gs-btn-sm ${wafProvider === "nginx" ? "gs-btn-primary" : "gs-btn-light-outline"}`}
+                  onClick={() => setWafProvider("nginx")}
+                >
+                  Nginx Server Rules
+                </button>
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield(wafProvider)}>
+                  Generate &amp; Activate {wafProvider.toUpperCase()} Shield
+                </button>
+              </div>
+              {shieldResult && (
+                <pre className="gs-code-snippet">
+                  {(shieldResult.rules || []).map((r) => `[${r.cwe}] ${r.rule_name}\n${r.rule_snippet}`).join("\n\n")}
+                </pre>
+              )}
+            </section>
+
+            <form className="gs-dash-panel" onSubmit={handleRunEasm}>
+              <h2>External Attack Surface Discovery (EASM)</h2>
+              <div className="gs-scan-row">
+                <div className="gs-input-box">
+                  <Radar aria-hidden="true" />
+                  <input type="text" value={easmTarget} onChange={(e) => setEasmTarget(e.target.value)} placeholder="example.com" />
+                </div>
+                <button type="submit" className="gs-btn gs-btn-primary" disabled={easmLoading}>
+                  {easmLoading ? "Discovering..." : "Discover Attack Surface"}
+                </button>
+              </div>
+              {easmOutput && <pre className="gs-code-snippet">{JSON.stringify(easmOutput, null, 2)}</pre>}
+            </form>
+          </div>
+        )}
+
+        {/* TAB 3: CEGIS + Z3 CODE FIX */}
+        {activeTab === "cegis" && (
+          <form className="gs-dash-panel" onSubmit={handleRunCegis}>
+            <h2>Neuro-Symbolic CEGIS + Z3 SMT Code Repair</h2>
+            <div className="gs-action-row">
+              <button
+                type="button"
+                className="gs-btn gs-btn-light-outline gs-btn-sm"
+                onClick={() => setCodeInput('const query = "SELECT * FROM users WHERE id = " + req.query.id;')}
+              >
+                Sample: JS SQLi
+              </button>
+              <button
+                type="button"
+                className="gs-btn gs-btn-light-outline gs-btn-sm"
+                onClick={() => setCodeInput('cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")\nsubprocess.run(f"ping -c 4 {host}", shell=True)')}
+              >
+                Sample: Python SQLi + Cmd
+              </button>
+            </div>
+            <label className="gs-field">
+              <span>Vulnerable Source Code</span>
+              <textarea value={codeInput} onChange={(e) => setCodeInput(e.target.value)} />
+            </label>
+            <div>
+              <button type="submit" className="gs-btn gs-btn-primary" disabled={cegisLoading}>
+                <Terminal size={16} aria-hidden="true" />
+                {cegisLoading ? "Solving Z3 Constraints..." : "Run CEGIS + Z3 Verification"}
+              </button>
+            </div>
+            {cegisError && <p className="gs-feedback gs-feedback-err">{cegisError}</p>}
+            {cegisResult && (() => {
+              const fixesList = Array.isArray(cegisResult.fixes_applied) ? cegisResult.fixes_applied : [];
+              const fixCount = Array.isArray(cegisResult.fixes_applied)
+                ? fixesList.length
+                : Number(cegisResult.fixes_applied || 0);
+              const diffText = typeof cegisResult.unified_diff === "string"
+                ? cegisResult.unified_diff
+                : JSON.stringify(cegisResult.unified_diff, null, 2);
+              return (
+                <div className="gs-finding-item">
+                  <div className="gs-finding-head">
+                    <span className="gs-pill gs-pill-green">{String(cegisResult.status)} · {String(cegisResult.smt_engine || "Z3 Theorem Prover")}</span>
+                    <span className="gs-pill gs-pill-amber">{Number(cegisResult.faults_detected || 0)} faults · {fixCount} fixes ({Number(cegisResult.execution_time_ms || 0)}ms)</span>
+                  </div>
+                  {fixesList.length > 0 && (
+                    <div style={{ display: "grid", gap: "8px", margin: "8px 0" }}>
+                      {fixesList.map((fix, idx) => (
+                        <div className="gs-card-row" key={`${fix.cwe || "fix"}-${idx}`}>
+                          <span>{String(fix.cwe || "PATCH")} · {String(fix.fault || "Verified Fix")}</span>
+                          <span className="gs-pill gs-pill-green">{String(fix.smt_status || (fix.smt_verified ? "UNSAT Verified" : "Patched"))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <pre className="gs-code-snippet">{diffText}</pre>
+                </div>
+              );
+            })()}
+          </form>
+        )}
+
+        {/* TAB 4: GITHUB REPO SAST & PR BOT */}
+        {activeTab === "github" && (
+          <div style={{ display: "grid", gap: "18px" }}>
+            <form className="gs-dash-panel" onSubmit={handleRunGithubSast}>
+              <h2>GitHub Repository SAST Audit (A-to-Z Code Scan)</h2>
+              <div className="gs-console-grid">
+                <label className="gs-field">
+                  <span>GitHub Owner / Org</span>
+                  <input type="text" value={ghOwner} onChange={(e) => setGhOwner(e.target.value)} />
+                </label>
+                <label className="gs-field">
+                  <span>Repository Name</span>
+                  <input type="text" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} />
+                </label>
+                <label className="gs-field">
+                  <span>Target Branch</span>
+                  <input type="text" value={ghBranch} onChange={(e) => setGhBranch(e.target.value)} />
+                </label>
+              </div>
+              <div>
+                <button type="submit" className="gs-btn gs-btn-primary" disabled={sastLoading}>
+                  {sastLoading ? "Scanning GitHub Repo..." : "Scan GitHub Repository"}
+                </button>
+              </div>
+              {sastResult && <pre className="gs-code-snippet">{JSON.stringify(sastResult, null, 2)}</pre>}
+            </form>
+
+            <div className="gs-dash-panel">
+              <h2>GitHub PR Security Bot &amp; Protected Main Branch Gate</h2>
+              <label className="gs-field">
+                <span>Incoming PR Diff Code Snippet</span>
+                <textarea value={prSnippet} onChange={(e) => setPrSnippet(e.target.value)} />
+              </label>
+              <div className="gs-action-row">
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={prLoading} onClick={handleSimulatePr}>
+                  {prLoading ? "Running PR Check..." : "Run Automated PR Security Check"}
+                </button>
+                <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handlePrDecision("approve")}>
+                  Approve Fix Branch
+                </button>
+                <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handlePrDecision("rollback")}>
+                  Rollback Branch
+                </button>
+              </div>
+              {prDecisionMsg && <p className="gs-feedback gs-feedback-ok">{prDecisionMsg}</p>}
+              {prResult && <pre className="gs-code-snippet">{JSON.stringify(prResult, null, 2)}</pre>}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: LIVE CVE THREAT INTEL (CISA KEV + EPSS + OSV.DEV) */}
+        {activeTab === "intel" && (
+          <div style={{ display: "grid", gap: "18px" }}>
+            <div className="gs-dash-panel">
+              <h2>CVE Exploit Prioritization (CISA KEV + FIRST EPSS + NVD)</h2>
+              <div className="gs-action-row">
+                {["CVE-2021-44228", "CVE-2023-44487", "CVE-2024-3094", "CVE-2021-23337"].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    className="gs-btn gs-btn-light-outline gs-btn-sm"
+                    onClick={() => handleCveTriage(sample)}
+                  >
+                    {sample}
+                  </button>
+                ))}
+              </div>
+              <div className="gs-scan-row">
+                <div className="gs-input-box">
+                  <ShieldAlert aria-hidden="true" />
+                  <input type="text" value={cveInput} onChange={(e) => setCveInput(e.target.value)} placeholder="CVE-2021-44228" />
+                </div>
+                <button type="button" className="gs-btn gs-btn-primary" disabled={cveLoading} onClick={() => handleCveTriage()}>
+                  {cveLoading ? "Triaging..." : "Triage CVE Priority"}
+                </button>
+              </div>
+
+              {cveResult && (
+                <div className="gs-score-box">
+                  <div className="gs-score-left">
+                    <div className={`gs-score-badge ${cveResult.kev_hard_override ? "gs-score-red" : "gs-score-amber"}`}>
+                      {cveResult.composite_score}
+                      <small>RISK</small>
+                    </div>
+                    <div className="gs-score-meta">
+                      <strong>{cveResult.cve_id} · {cveResult.priority}</strong>
+                      <span>{cveResult.business_action}</span>
+                      <span>CVSS: {cveResult.cvss_score} · EPSS Probability: {cveResult.epss_probability}% · CISA KEV: {cveResult.kev_hard_override ? "YES (Hard Override)" : "No"}</span>
+                    </div>
+                  </div>
+                  <p style={{ margin: 0, fontSize: "14px", color: "var(--ink-secondary)" }}>{cveResult.summary}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="gs-dash-panel">
+              <h2>Dependency Vulnerability Scanner &amp; Live OSV.dev Lookup</h2>
+              <div className="gs-console-grid">
+                <label className="gs-field">
+                  <span>npm Package (OSV.dev Live Check)</span>
+                  <input type="text" value={osvPkg} onChange={(e) => setOsvPkg(e.target.value)} />
+                </label>
+                <label className="gs-field">
+                  <span>Version</span>
+                  <input type="text" value={osvVer} onChange={(e) => setOsvVer(e.target.value)} />
+                </label>
+              </div>
+              <div className="gs-action-row">
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={handleOsvLookup}>
+                  Query Live OSV.dev
+                </button>
+              </div>
+              {osvResult && <pre className="gs-code-snippet">{JSON.stringify(osvResult, null, 2)}</pre>}
+
+              <label className="gs-field">
+                <span>Scan package.json Manifest</span>
+                <textarea value={pkgJsonInput} onChange={(e) => setPkgJsonInput(e.target.value)} />
+              </label>
+              <div>
+                <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleScanDependencies}>
+                  Scan Manifest Advisories
+                </button>
+              </div>
+              {depResult?.npm && (
+                <div className="gs-finding-item">
+                  <h3>{depResult.npm.vulnerable_count} vulnerable dependencies found across {depResult.npm.packages_scanned} packages</h3>
+                  {(depResult.npm.findings || []).map((d) => (
+                    <div className="gs-card-row" key={d.package}>
+                      <span>{d.package} ({d.installed_version}) — {d.cve}</span>
+                      <span className="gs-pill gs-pill-red">Upgrade to {d.safe_version}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: APPROVALS & SWARM QUORUM */}
+        {activeTab === "approvals" && (
+          <div style={{ display: "grid", gap: "18px" }}>
+            <div className="gs-dash-panel">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
+                <h2>Tenant-Scoped Audit Approvals</h2>
+                <div className="gs-action-row">
+                  <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={logsLoading} onClick={() => loadLogs(token)}>
+                    <RefreshCw size={14} className={logsLoading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
+                  </button>
+                  <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={handleLoadSwarm}>
+                    Inspect Swarm Consensus
+                  </button>
+                </div>
+              </div>
+
+              {swarmData && <pre className="gs-code-snippet">{JSON.stringify(swarmData, null, 2)}</pre>}
+
+              {logs.length === 0 ? (
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No audit runs saved yet—run a scan from Tab 1 to inspect approvals here.</p>
+              ) : (
+                logs.map((rec) => (
+                  <div className="gs-finding-item" key={rec.audit_id}>
+                    <div className="gs-finding-head">
+                      <span className="gs-pill gs-pill-green">{rec.target_domain} · {rec.scan_mode}</span>
+                      <span className="gs-pill gs-pill-amber">{rec.human_approval_gate?.status || "AWAITING_HUMAN_APPROVAL"}</span>
+                    </div>
+                    <div className="gs-action-row">
+                      <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => handleAuditDecision(rec.audit_id, "approve")}>
+                        <CheckCircle2 size={14} aria-hidden="true" /> Approve Fix
+                      </button>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleAuditDecision(rec.audit_id, "rollback")}>
+                        <RotateCcw size={14} aria-hidden="true" /> Rollback
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

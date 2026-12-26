@@ -4,8 +4,11 @@ All settings loaded from environment variables
 """
 from pydantic_settings import BaseSettings
 from pydantic import field_validator
+from pathlib import Path
 from typing import List, Union
 import os
+
+_ENV_PATH = str(Path(__file__).resolve().parents[3] / ".env")
 
 
 class Settings(BaseSettings):
@@ -72,7 +75,7 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
 
     class Config:
-        env_file = ".env"
+        env_file = _ENV_PATH
         case_sensitive = True
         extra = "allow"
 
