@@ -450,7 +450,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
         </div>
 
         {/* Live Benchmark Metrics Strip */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "12px", marginTop: "16px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 175px), 1fr))", gap: "12px", marginTop: "16px" }}>
           <div className="gs-finding-item" style={{ margin: 0 }}>
             <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>Attack Block Rate</span>
             <div style={{ fontSize: "24px", fontWeight: 700, color: "#008744", marginTop: "4px" }}>
@@ -489,7 +489,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
       </div>
 
       {/* Live Chatbot Red-Team Scanner + API Keys */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
+      <div className="gs-grid-split">
         <div className="gs-dash-panel">
           <h3 style={{ margin: "0 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
             <Bot size={18} aria-hidden="true" /> Live AI Chatbot Endpoint Scanner
@@ -612,7 +612,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "12px" }}>
           <label style={{ display: "grid", gap: "6px", fontSize: "13px", fontWeight: 600 }}>
             Incoming Message or Webhook Body
             <textarea
@@ -623,7 +623,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
             />
           </label>
           <div style={{ display: "grid", gap: "10px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            <div className="gs-grid-two-compact">
               <label style={{ display: "grid", gap: "4px", fontSize: "13px", fontWeight: 600 }}>
                 Message Source
                 <select
@@ -704,7 +704,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
       </div>
 
       {/* Drop-in SDK Snippets + Benchmark Breakdown */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
+      <div className="gs-grid-split">
         <div className="gs-dash-panel">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "10px" }}>
             <h3 style={{ margin: 0 }}>5-Line Drop-In Protection (SDK)</h3>
@@ -736,7 +736,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
           {benchmark && ((benchmark.adversarial_cases?.length || 0) > 0 || (benchmark.benign_cases?.length || 0) > 0) ? (
             <div style={{ display: "grid", gap: "8px" }}>
               {[...(benchmark.adversarial_cases || []), ...(benchmark.benign_cases || [])].map((c) => (
-                <div key={c.case} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", borderRadius: "8px", background: "#f7fbf8", border: "1px solid #e1ede5", fontSize: "12px" }}>
+                <div key={c.case} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", padding: "8px 10px", borderRadius: "8px", background: "#f7fbf8", border: "1px solid #e1ede5", fontSize: "12px" }}>
                   <span style={{ fontWeight: 600 }}>{c.case.replace(/_/g, " ")}</span>
                   <span className="gs-pill gs-pill-green" style={{ display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap" }}>
                     <CheckCircle2 size={12} aria-hidden="true" />
@@ -752,7 +752,7 @@ export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; 
       </div>
 
       {/* Safe Defensive MCP Server + Third-Party MCP Tool-Poisoning Auditor */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
+      <div className="gs-grid-split">
         <div className="gs-dash-panel">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
             <h3 style={{ margin: 0 }}>GrayStrike Safe MCP Server (Claude / Cursor)</h3>

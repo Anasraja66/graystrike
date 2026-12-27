@@ -674,6 +674,8 @@ a {
   color: #e6faf0;
   font-family: var(--font-mono), monospace;
   font-size: 12.5px;
+  max-width: 100%;
+  overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1707,17 +1709,35 @@ a {
   color: var(--ink-secondary);
 }
 
+.gs-grid-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.gs-grid-two-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 1024px) {
+  .gs-cards-grid,
+  .gs-pricing-grid,
+  .gs-dash-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 980px) {
   .gs-hero-grid,
   .gs-defense-card,
-  .gs-cards-grid,
   .gs-console-grid,
   .gs-nav-dropdown,
   .gs-auth-shell,
   .gs-dash-shell,
-  .gs-dash-kpi-grid,
   .gs-access-cards,
-  .gs-pricing-grid {
+  .gs-grid-split {
     grid-template-columns: 1fr;
   }
   .gs-nav-links,
@@ -1728,21 +1748,97 @@ a {
   .gs-dash-sidebar {
     position: static;
     height: auto;
+    padding: 16px;
+    gap: 14px;
+  }
+  .gs-dash-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    gap: 8px;
+  }
+  .gs-dash-tab {
+    width: auto;
+    flex: none;
+    white-space: nowrap;
+    padding: 9px 12px;
+    font-size: 13.5px;
   }
   .gs-footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .gs-container {
     width: calc(100% - 28px);
   }
+  .gs-cards-grid,
+  .gs-pricing-grid,
+  .gs-dash-kpi-grid,
   .gs-scan-row,
-  .gs-auth-two-col {
+  .gs-auth-two-col,
+  .gs-grid-two-compact {
     grid-template-columns: 1fr;
   }
+  .gs-audience-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .gs-audience-tabs {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .gs-audience-tab {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .gs-nav {
+    padding: 11px 14px;
+    gap: 10px;
+  }
+  .gs-brand {
+    font-size: 18px;
+  }
+  .gs-nav-secondary-btn {
+    display: none;
+  }
+  .gs-hero {
+    padding: 28px 0 44px;
+  }
+  .gs-hero-sub {
+    font-size: 16px;
+  }
   .gs-defense-copy {
-    padding: 28px;
+    padding: 24px 20px;
+  }
+  .gs-defense-art-pane {
+    min-height: 360px;
+  }
+  .gs-defense-badge {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    padding: 14px;
+  }
+  .gs-threat-alert-pill {
+    top: 12px;
+    left: 12px;
+    font-size: 12px;
+  }
+  .gs-bento-section {
+    padding: 48px 0;
+  }
+  .gs-card {
+    padding: 22px;
+  }
+  .gs-dash-panel {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .gs-footer-grid {
+    grid-template-columns: 1fr;
   }
 }

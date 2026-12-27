@@ -262,7 +262,7 @@ export default function GrayStrikeLanding() {
                 <span>{region}</span>
                 <ChevronDown size={13} aria-hidden="true" />
               </button>
-              <button type="button" className="gs-btn gs-btn-dark-outline gs-btn-sm" onClick={handleRunDemo}>
+              <button type="button" className="gs-btn gs-btn-dark-outline gs-btn-sm gs-nav-secondary-btn" onClick={handleRunDemo}>
                 Try instant demo
               </button>
               <Link href="/login" className="gs-btn gs-btn-primary gs-btn-sm">
@@ -517,7 +517,7 @@ export default function GrayStrikeLanding() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))",
               gap: "18px",
               marginBottom: "42px",
             }}
@@ -552,7 +552,7 @@ export default function GrayStrikeLanding() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
               gap: "16px",
             }}
           >

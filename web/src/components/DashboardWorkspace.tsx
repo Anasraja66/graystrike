@@ -1587,7 +1587,7 @@ export default function DashboardWorkspace() {
                 )}
 
                 {/* 2-Option Remediation Choice Guide (Self-Serve vs GrayStrike Team) */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "12px" }}>
                   <div className="gs-finding-item">
                     <div className="gs-finding-head">
                       <h3>Option 1: Fix It Yourself</h3>
