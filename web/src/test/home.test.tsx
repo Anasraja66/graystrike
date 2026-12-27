@@ -30,6 +30,9 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByText(/Cyber Essentials Audit Packs/i)).toBeInTheDocument();
     expect(screen.getByText(/Before & After Proof/i)).toBeInTheDocument();
     expect(screen.getByText(/Fix Yourself or Connect Our Team/i)).toBeInTheDocument();
+    expect(screen.getByText(/AI Chatbot & Automation Firewall/i)).toBeInTheDocument();
+    expect(screen.getByText(/Safe Claude & Cursor MCP Shield/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Built for modern websites and AI automations/i })).toBeInTheDocument();
     expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
   });
 

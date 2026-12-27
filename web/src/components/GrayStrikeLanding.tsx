@@ -75,6 +75,70 @@ const featureCards = [
       { label: "Signed JSON evidence receipt", badge: "SHA-256", tone: "green" as const },
     ],
   },
+  {
+    title: "AI Chatbot & Automation Firewall",
+    body: "Stops hidden prompt hijacks, leaked API keys, and unsafe n8n or Zapier webhook calls before your bot executes them.",
+    bg: "/images/card-cloud-shield.jpg",
+    rows: [
+      { label: "Prompt hijack & secret leaks", badge: "Blocked", tone: "red" as const },
+      { label: "Real-time guardrail speed", badge: "< 1 ms", tone: "green" as const },
+    ],
+  },
+  {
+    title: "Live AI Chatbot Endpoint Check",
+    body: "Safely tests your own chat API for system-prompt leaks, exposed credentials, and unauthenticated access.",
+    bg: "/images/card-surface-inspect.jpg",
+    rows: [
+      { label: "System prompt & key leak probes", badge: "Verified", tone: "green" as const },
+      { label: "AI Bot Safety Score", badge: "0–100", tone: "green" as const },
+    ],
+  },
+  {
+    title: "Safe Claude & Cursor MCP Shield",
+    body: "Connects your AI editor to safe defensive tools while auditing external MCP plugins for hidden tool-poisoning traps.",
+    bg: "/images/card-safe-fixes.jpg",
+    rows: [
+      { label: "Poisoned tool descriptions", badge: "Flagged", tone: "amber" as const },
+      { label: "Defensive Claude & Cursor MCP", badge: "6 Safe Tools", tone: "green" as const },
+    ],
+  },
+];
+
+const useCases = [
+  {
+    badge: "UK Businesses & Founders",
+    title: "Clear answers in plain English",
+    body: "See your 0–100 website safety score in 30 seconds, block threats in one click on Cloudflare or Nginx, and export Cyber Essentials PDF evidence for clients.",
+  },
+  {
+    badge: "AI Chatbots & Automations",
+    title: "Stop bot hijacks in under 1 ms",
+    body: "Issue a workspace API key and guard every customer chat message, n8n workflow, or Zapier webhook against hidden prompt attacks and data leaks.",
+  },
+  {
+    badge: "Developers & Security Teams",
+    title: "Verified fixes & Safe MCP tools",
+    body: "Review double-checked Pull Requests before anything reaches main, connect Claude/Cursor via Safe MCP, and audit third-party agent plugins before installing.",
+  },
+];
+
+const landingFaqs = [
+  {
+    q: "Will scanning slow down or break my live website?",
+    a: "No. Health checks are passive and read-only after confirming domain ownership. Any code fix is tested on a separate copy first and never changes live files without team approval.",
+  },
+  {
+    q: "Do I need an in-house security engineer to fix problems?",
+    a: "No. Every issue explains what is at risk in plain English, provides copy-paste setup rules, 1-Click Cloud Shield protection, or lets you send the scan straight to GrayStrike engineers.",
+  },
+  {
+    q: "How does GrayStrike protect AI chatbots and n8n/Zapier automations?",
+    a: "Add 5 lines of code or a webhook check calling your workspace API key. GrayStrike isolates untrusted customer text, blocks leaked keys, and stops bots from calling private servers.",
+  },
+  {
+    q: "Can I use GrayStrike directly inside Claude Desktop or Cursor?",
+    a: "Yes. Copy the 1-block Safe MCP configuration from your dashboard to run health checks, test chatbots, and verify code fixes safely from your AI editor.",
+  },
 ];
 
 export default function GrayStrikeLanding() {
@@ -166,7 +230,8 @@ export default function GrayStrikeLanding() {
                   <ChevronDown size={15} aria-hidden="true" />
                 </button>
                 <a href="#protection" onClick={() => setFeaturesOpen(false)}>Defense</a>
-                <a href="#features" onClick={() => setFeaturesOpen(false)}>Reports</a>
+                <a href="#features" onClick={() => setFeaturesOpen(false)}>AI &amp; Reports</a>
+                <a href="#faq" onClick={() => setFeaturesOpen(false)}>FAQ</a>
                 <Link href="/pricing" onClick={() => setFeaturesOpen(false)}>Pricing</Link>
                 <Link href="/dashboard" onClick={() => setFeaturesOpen(false)}>Dashboard</Link>
               </div>
@@ -260,8 +325,8 @@ export default function GrayStrikeLanding() {
               </h1>
 
               <p className="gs-hero-sub">
-                Check your website in 30 seconds, see a clear 0–100 safety score, block attacks with
-                1-Click Cloud Protection, and download PDF proof for partners.
+                Protect your website, AI chatbots, and automations in 30 seconds—get a clear 0–100 safety score,
+                turn on 1-Click Cloud Protection, block prompt hijacks, and export PDF proof for partners.
               </p>
 
               <form className="gs-scan-form" id="scan-input" onSubmit={handleSubmit}>
@@ -433,6 +498,77 @@ export default function GrayStrikeLanding() {
                   })}
                 </div>
               </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Who Uses GrayStrike + Plain-English FAQ */}
+      <section className="gs-bento-section" id="faq" style={{ paddingTop: "12px" }}>
+        <div className="gs-container">
+          <div className="gs-section-head">
+            <span className="gs-kicker-dark">FOR WEBSITES, CHATBOTS &amp; AI BUILDERS</span>
+            <h2>Built for modern websites and AI automations</h2>
+            <p>
+              Whether you run a growing UK company website, a customer support chatbot, or automated workflows, GrayStrike keeps every layer protected.
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: "18px",
+              marginBottom: "42px",
+            }}
+          >
+            {useCases.map((uc) => (
+              <article
+                key={uc.title}
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid #d9e7df",
+                  borderRadius: "20px",
+                  padding: "24px",
+                  display: "grid",
+                  gap: "10px",
+                  alignContent: "start",
+                }}
+              >
+                <span className="gs-pill gs-pill-green" style={{ width: "fit-content" }}>
+                  {uc.badge}
+                </span>
+                <h3 style={{ margin: 0, fontSize: "20px", color: "#0a2a1d" }}>{uc.title}</h3>
+                <p style={{ margin: 0, fontSize: "15px", lineHeight: 1.6, color: "#435a4f" }}>{uc.body}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="gs-section-head" style={{ marginBottom: "24px" }}>
+            <span className="gs-kicker-dark">COMMON QUESTIONS</span>
+            <h2>Everything explained simply</h2>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+              gap: "16px",
+            }}
+          >
+            {landingFaqs.map((item) => (
+              <div
+                key={item.q}
+                style={{
+                  background: "#f7fbf8",
+                  border: "1px solid #ddeae2",
+                  borderRadius: "16px",
+                  padding: "20px",
+                }}
+              >
+                <h3 style={{ margin: "0 0 8px", fontSize: "16px", color: "#0a2a1d" }}>{item.q}</h3>
+                <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.6, color: "#435a4f" }}>{item.a}</p>
+              </div>
             ))}
           </div>
         </div>
