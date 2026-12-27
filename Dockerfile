@@ -14,8 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
-# Copy backend source
+# Copy backend and AI engine source
 COPY backend ./backend
+COPY ai_engine ./ai_engine
 
 # Ensure both `app.*` and `backend.app.*` imports resolve cleanly
 ENV PYTHONPATH=/app:/app/backend
