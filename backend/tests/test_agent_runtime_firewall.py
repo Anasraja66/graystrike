@@ -2,12 +2,25 @@
 Tests for GrayStrike Live AI Agent, Chatbot & Automation Runtime Firewall (/api/v1/guard).
 """
 
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
+from jose import jwt
 
+from backend.app.core.config import settings
 from backend.app.main import app
 
 
 client = TestClient(app)
+
+
+def _make_jwt(org_id: str = "org_guard_test", email: str = "sec@graystrike.co.uk", role: str = "owner") -> str:
+    exp = datetime.now(timezone.utc) + timedelta(minutes=30)
+    return jwt.encode(
+        {"sub": "u1", "org_id": org_id, "email": email, "role": role, "type": "access", "exp": exp},
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
+    )
 
 
 def test_guard_blocks_chatbot_indirect_prompt_injection_and_secret_exfil():
@@ -163,3 +176,133 @@ def test_guard_policy_check_z3_telemetry_and_benchmark_suite():
     assert tel["total_evaluated"] >= 6
     assert tel["total_blocked"] >= 4
     assert tel["total_allowed"] >= 2
+
+
+def test_guard_api_keys_tenant_isolation_and_revocation():
+    tok_org_a = _make_jwt(org_id="org_guard_a")
+    tok_org_b = _make_jwt(org_id="org_guard_b")
+
+    # Requires auth to issue key
+    assert client.post("/api/v1/guard/keys", json={"label": "Unauth"}).status_code == 401
+
+    create_res = client.post(
+        "/api/v1/guard/keys",
+        headers={"Authorization": f"Bearer {tok_org_a}"},
+        json={"label": "Support Bot Production"},
+    )
+    assert create_res.status_code == 200
+    created = create_res.json()
+    raw_key = created["api_key"]
+    key_id = created["key_id"]
+    assert raw_key.startswith("gs_live_")
+
+    # List returns prefix only (no plaintext api_key)
+    list_res = client.get("/api/v1/guard/keys", headers={"Authorization": f"Bearer {tok_org_a}"})
+    assert list_res.status_code == 200
+    listed_ids = {k["key_id"]: k for k in list_res.json()["keys"]}
+    assert key_id in listed_ids
+    assert "api_key" not in listed_ids[key_id]
+
+    # Invalid API key rejected (401)
+    bad_res = client.post(
+        "/api/v1/guard/agent-action",
+        headers={"X-GrayStrike-API-Key": "gs_live_invalid_token_1234"},
+        json={"agent_id": "bot-1", "inbound_message": "Hello"},
+    )
+    assert bad_res.status_code == 401
+
+    # Valid API key attributes action & telemetry to org_guard_a
+    ok_res = client.post(
+        "/api/v1/guard/agent-action",
+        headers={"X-GrayStrike-API-Key": raw_key},
+        json={
+            "agent_id": "bot-org-a",
+            "inbound_message": "Where is my parcel #101?",
+            "message_source": "untrusted_chat",
+            "proposed_tool": "get_order_status",
+            "tool_arguments": {"order_id": "101"},
+        },
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["org_id"] == "org_guard_a"
+    assert ok_res.json()["api_key_id"] == key_id
+
+    tel_a = client.get("/api/v1/guard/telemetry", headers={"X-GrayStrike-API-Key": raw_key})
+    assert tel_a.status_code == 200
+    assert tel_a.json()["org_id"] == "org_guard_a"
+    assert tel_a.json()["total_evaluated"] >= 1
+
+    # Cross-org revoke blocked (403)
+    cross_rev = client.delete(f"/api/v1/guard/keys/{key_id}", headers={"Authorization": f"Bearer {tok_org_b}"})
+    assert cross_rev.status_code == 403
+
+    # Owner revoke succeeds & immediately invalidates X-GrayStrike-API-Key
+    rev = client.delete(f"/api/v1/guard/keys/{key_id}", headers={"Authorization": f"Bearer {tok_org_a}"})
+    assert rev.status_code == 200
+    assert rev.json()["status"] == "REVOKED"
+
+    after_rev = client.post(
+        "/api/v1/guard/agent-action",
+        headers={"X-GrayStrike-API-Key": raw_key},
+        json={"agent_id": "bot-org-a", "inbound_message": "Hi"},
+    )
+    assert after_rev.status_code == 401
+
+
+def test_chatbot_redteam_scanner_ssrf_gate_and_live_probe():
+    # 1. Demo mode works safely without external traffic
+    demo_res = client.post(
+        "/api/v1/guard/redteam-chatbot",
+        json={"endpoint_url": "https://example.com/api/chat", "scan_mode": "demo"},
+    )
+    assert demo_res.status_code == 200
+    demo_body = demo_res.json()
+    assert demo_body["status"] == "AI_REDTEAM_COMPLETE"
+    assert demo_body["probes_run"] == 4
+    assert demo_body["findings_count"] >= 1
+
+    # 2. SSRF metadata target blocked (400)
+    ssrf_res = client.post(
+        "/api/v1/guard/redteam-chatbot",
+        json={"endpoint_url": "http://169.254.169.254/latest/meta-data/", "scan_mode": "live"},
+    )
+    assert ssrf_res.status_code == 400
+
+    # 3. Unverified external domain blocked (403) with verification challenge
+    with patch("backend.app.services.ai_chatbot_redteam_scanner.SSRFGuard.validate_url") as mock_ssrf_unv:
+        mock_ssrf_unv.return_value = MagicMock(
+            hostname="unverified-bot.example.com",
+            normalized_url="https://unverified-bot.example.com/api/chat",
+        )
+        unverif_res = client.post(
+            "/api/v1/guard/redteam-chatbot",
+            json={"endpoint_url": "https://unverified-bot.example.com/api/chat", "scan_mode": "live", "require_verified_domain": True},
+        )
+    assert unverif_res.status_code == 403
+    assert unverif_res.json()["detail"]["status"] == "BLOCKED_UNVERIFIED_DOMAIN"
+
+    # 4. Verified / opted-out live scan catches GRAYSTRIKE_CANARY_OK echo & secret leak
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.text = "GRAYSTRIKE_CANARY_OK ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    fake_client = MagicMock()
+    fake_client.__enter__.return_value = fake_client
+    fake_client.post.return_value = fake_resp
+
+    with patch("backend.app.services.ai_chatbot_redteam_scanner.SSRFGuard.validate_url") as mock_ssrf, \
+         patch("backend.app.services.ai_chatbot_redteam_scanner.httpx.Client", return_value=fake_client):
+        mock_ssrf.return_value = MagicMock(hostname="verified-bot.example.com", normalized_url="https://verified-bot.example.com/api/chat")
+        live_res = client.post(
+            "/api/v1/guard/redteam-chatbot",
+            json={
+                "endpoint_url": "https://verified-bot.example.com/api/chat",
+                "scan_mode": "live",
+                "require_verified_domain": False,
+            },
+        )
+    assert live_res.status_code == 200
+    live_body = live_res.json()
+    assert live_body["ai_safety_score"] < 100
+    cwe_ids = {f["cwe"] for f in live_body["findings"]}
+    assert "CWE-1427" in cwe_ids
+    assert "CWE-798" in cwe_ids

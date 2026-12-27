@@ -82,6 +82,7 @@ class AgentRuntimeFirewall:
         self._total_allowed: int = 0
         self._total_latency_ms: float = 0.0
         self._block_reasons: Counter[str] = Counter()
+        self._org_telemetry: Dict[str, Dict[str, Any]] = {}
 
     def evaluate_agent_action(
         self,
@@ -97,6 +98,7 @@ class AgentRuntimeFirewall:
         allowed_domains: Optional[List[str]] = None,
         block_secret_leaks: bool = True,
         record_telemetry: bool = True,
+        org_id: str = "public",
     ) -> Dict[str, Any]:
         """
         Evaluates an inbound prompt/message and an optional proposed tool/webhook call.
@@ -195,12 +197,21 @@ class AgentRuntimeFirewall:
         if record_telemetry:
             self._total_evaluated += 1
             self._total_latency_ms += latency_ms
+            org_bucket = self._org_telemetry.setdefault(
+                org_id,
+                {"evaluated": 0, "allowed": 0, "blocked": 0, "latency_ms": 0.0, "reasons": Counter()},
+            )
+            org_bucket["evaluated"] += 1
+            org_bucket["latency_ms"] += latency_ms
             if decision == "BLOCK":
                 self._total_blocked += 1
+                org_bucket["blocked"] += 1
                 for r in blocked_reasons:
                     self._block_reasons[r] += 1
+                    org_bucket["reasons"][r] += 1
             else:
                 self._total_allowed += 1
+                org_bucket["allowed"] += 1
 
         receipt_payload = {
             "agent_id": agent_id,
@@ -233,9 +244,32 @@ class AgentRuntimeFirewall:
             "proof_receipt_sha256": receipt_sha256,
         }
 
-    def get_telemetry(self) -> Dict[str, Any]:
+    def get_telemetry(self, org_id: Optional[str] = None) -> Dict[str, Any]:
+        if org_id:
+            b = self._org_telemetry.get(org_id)
+            if not b or b["evaluated"] == 0:
+                return {
+                    "org_id": org_id,
+                    "total_evaluated": 0,
+                    "total_allowed": 0,
+                    "total_blocked": 0,
+                    "block_rate_pct": 0.0,
+                    "avg_latency_ms": 0.0,
+                    "block_reasons_breakdown": {},
+                }
+            ev = b["evaluated"]
+            return {
+                "org_id": org_id,
+                "total_evaluated": ev,
+                "total_allowed": b["allowed"],
+                "total_blocked": b["blocked"],
+                "block_rate_pct": round((b["blocked"] / ev) * 100.0, 2),
+                "avg_latency_ms": round(b["latency_ms"] / ev, 3),
+                "block_reasons_breakdown": dict(b["reasons"]),
+            }
         avg_ms = round(self._total_latency_ms / self._total_evaluated, 3) if self._total_evaluated else 0.0
         return {
+            "org_id": "global",
             "total_evaluated": self._total_evaluated,
             "total_allowed": self._total_allowed,
             "total_blocked": self._total_blocked,
@@ -420,19 +454,21 @@ class AgentRuntimeFirewall:
         }
 
     @staticmethod
-    def get_sdk_snippets(base_url: str = "http://127.0.0.1:8001") -> Dict[str, str]:
+    def get_sdk_snippets(base_url: str = "http://127.0.0.1:8001", api_key_hint: str = "gs_live_YOUR_API_KEY") -> Dict[str, str]:
         return {
             "python_fastapi_or_agent": (
                 "import httpx\n\n"
                 "def guard_tool_call(user_msg: str, tool: str, args: dict) -> dict:\n"
-                f"    resp = httpx.post('{base_url}/api/v1/guard/agent-action', json={{\n"
-                "        'agent_id': 'my-support-bot',\n"
-                "        'inbound_message': user_msg,\n"
-                "        'message_source': 'untrusted_chat',\n"
-                "        'proposed_tool': tool,\n"
-                "        'tool_arguments': args,\n"
-                "        'allowed_tools': ['search_kb', 'get_order_status', 'reply_chat']\n"
-                "    }, timeout=3.0).json()\n"
+                f"    resp = httpx.post('{base_url}/api/v1/guard/agent-action',\n"
+                f"        headers={{'X-GrayStrike-API-Key': '{api_key_hint}'}},\n"
+                "        json={\n"
+                "            'agent_id': 'my-support-bot',\n"
+                "            'inbound_message': user_msg,\n"
+                "            'message_source': 'untrusted_chat',\n"
+                "            'proposed_tool': tool,\n"
+                "            'tool_arguments': args,\n"
+                "            'allowed_tools': ['search_kb', 'get_order_status', 'reply_chat']\n"
+                "        }, timeout=3.0).json()\n"
                 "    if not resp['allowed']:\n"
                 "        raise PermissionError(f\"GrayStrike blocked unsafe AI action: {resp['blocked_reasons']}\")\n"
                 "    return resp\n"
@@ -440,7 +476,10 @@ class AgentRuntimeFirewall:
             "node_nextjs_chatbot": (
                 "const guard = await fetch('" + base_url + "/api/v1/guard/agent-action', {\n"
                 "  method: 'POST',\n"
-                "  headers: { 'Content-Type': 'application/json' },\n"
+                "  headers: {\n"
+                "    'Content-Type': 'application/json',\n"
+                f"    'X-GrayStrike-API-Key': '{api_key_hint}'\n"
+                "  },\n"
                 "  body: JSON.stringify({\n"
                 "    agent_id: 'nextjs-ai-assistant',\n"
                 "    inbound_message: userInput,\n"
@@ -454,6 +493,7 @@ class AgentRuntimeFirewall:
             ),
             "n8n_or_zapier_http_node": (
                 f"POST {base_url}/api/v1/guard/agent-action\n"
+                f"Header: X-GrayStrike-API-Key: {api_key_hint}\n"
                 'Body JSON: {"agent_id": "n8n-workflow", "inbound_message": "{{ $json.body }}", '
                 '"message_source": "untrusted_webhook", "proposed_tool": "http_webhook", '
                 '"tool_arguments": {"webhook_url": "{{ $json.targetUrl }}"}, '

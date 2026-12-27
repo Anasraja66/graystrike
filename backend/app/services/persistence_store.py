@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -121,6 +123,20 @@ class MonitorAlertRow(Base):
     acknowledged = Column(Boolean, default=False, nullable=False)
     created_at = Column(Float, index=True, nullable=False)
     payload_json = Column(Text, nullable=False)
+
+
+class GuardApiKeyRow(Base):
+    __tablename__ = "gs_guard_api_keys"
+
+    key_id = Column(String(64), primary_key=True)
+    owner_org_id = Column(String(128), index=True, nullable=False)
+    label = Column(String(128), nullable=False)
+    key_prefix = Column(String(32), nullable=False)
+    key_hash = Column(String(64), unique=True, index=True, nullable=False)
+    revoked = Column(Boolean, default=False, nullable=False)
+    created_by = Column(String(255), nullable=True)
+    created_at = Column(Float, index=True, nullable=False)
+    last_used_at = Column(Float, nullable=True)
 
 
 class PersistenceStore:
@@ -477,6 +493,100 @@ class PersistenceStore:
             db.execute(delete(MonitorAlertRow))
             db.execute(delete(MonitorRow))
             db.commit()
+
+    # ------------------------------------------------------------------
+    # Guard Runtime API Keys (gs_live_...)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _hash_guard_key(raw_key: str) -> str:
+        return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+    def create_guard_api_key(
+        self,
+        owner_org_id: str,
+        label: str = "Default Chatbot & Automation Key",
+        created_by: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        raw_secret = f"gs_live_{secrets.token_hex(16)}"
+        key_id = f"gkey_{secrets.token_hex(6)}"
+        key_hash = self._hash_guard_key(raw_secret)
+        key_prefix = raw_secret[:14] + "..."
+        clean_label = label.strip()[:120] or "API Key"
+        now = time.time()
+        with self._lock, self.SessionLocal() as db:
+            row = GuardApiKeyRow(
+                key_id=key_id,
+                owner_org_id=owner_org_id,
+                label=clean_label,
+                key_prefix=key_prefix,
+                key_hash=key_hash,
+                revoked=False,
+                created_by=created_by,
+                created_at=now,
+                last_used_at=None,
+            )
+            db.add(row)
+            db.commit()
+        return {
+            "key_id": key_id,
+            "owner_org_id": owner_org_id,
+            "label": clean_label,
+            "key_prefix": key_prefix,
+            "api_key": raw_secret,  # Returned once at creation time
+            "revoked": False,
+            "created_at": now,
+        }
+
+    def list_guard_api_keys(self, owner_org_id: str) -> List[Dict[str, Any]]:
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(GuardApiKeyRow)
+                .filter(GuardApiKeyRow.owner_org_id == owner_org_id)
+                .order_by(desc(GuardApiKeyRow.created_at))
+                .all()
+            )
+            return [
+                {
+                    "key_id": r.key_id,
+                    "owner_org_id": r.owner_org_id,
+                    "label": r.label,
+                    "key_prefix": r.key_prefix,
+                    "revoked": r.revoked,
+                    "created_by": r.created_by,
+                    "created_at": r.created_at,
+                    "last_used_at": r.last_used_at,
+                }
+                for r in rows
+            ]
+
+    def verify_guard_api_key(self, raw_key: str) -> Optional[Dict[str, Any]]:
+        clean = (raw_key or "").strip()
+        if not clean:
+            return None
+        key_hash = self._hash_guard_key(clean)
+        with self._lock, self.SessionLocal() as db:
+            row = db.query(GuardApiKeyRow).filter(GuardApiKeyRow.key_hash == key_hash).first()
+            if not row or row.revoked:
+                return None
+            row.last_used_at = time.time()
+            db.commit()
+            return {
+                "key_id": row.key_id,
+                "owner_org_id": row.owner_org_id,
+                "label": row.label,
+                "key_prefix": row.key_prefix,
+            }
+
+    def revoke_guard_api_key(self, key_id: str, owner_org_id: str) -> bool:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(GuardApiKeyRow, key_id)
+            if not row:
+                return False
+            if row.owner_org_id != owner_org_id:
+                raise PermissionError("API key belongs to a different organization.")
+            row.revoked = True
+            db.commit()
+            return True
 
 
 persistence_store = PersistenceStore()

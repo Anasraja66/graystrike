@@ -1899,7 +1899,7 @@ export default function DashboardWorkspace() {
         )}
 
         {/* TAB 2.5: AI AGENT, CHATBOT & AUTOMATION FIREWALL */}
-        {activeTab === "guard" && <AgentFirewallTab apiBase={API_BASE} />}
+        {activeTab === "guard" && <AgentFirewallTab apiBase={API_BASE} token={token} />}
 
         {/* TAB 3: CODE SAFETY CHECK */}
         {activeTab === "cegis" && (

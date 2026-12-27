@@ -1,15 +1,22 @@
 """
 AI Agent, Chatbot & Automation Runtime Guardrail API (/api/v1/guard)
-Exposes real-time prompt/tool firewalling, Z3 policy confinement checking,
-telemetry, drop-in SDK snippets, and reproducible adversarial benchmarking.
+Exposes:
+- Real-time prompt/tool firewalling (`POST /agent-action`) with optional `X-GrayStrike-API-Key`
+- Per-org API key lifecycle (`POST /keys`, `GET /keys`, `DELETE /keys/{key_id}`)
+- Authorized Live AI Chatbot Red-Team Scanner (`POST /redteam-chatbot`)
+- Z3 policy confinement checking (`POST /policy-check`)
+- Telemetry & Reproducible Deep-Tech Benchmark (`GET /telemetry`, `GET /benchmark`)
 """
 
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from backend.app.api.v1.audit import optional_authenticated_actor, require_authenticated_actor
+from backend.app.services.ai_chatbot_redteam_scanner import ai_chatbot_redteam_scanner
 from backend.app.services.agent_injection_defense import ProgentPolicyEngine, ProgentToolPolicy
 from backend.app.services.agent_runtime_firewall import agent_runtime_firewall
+from backend.app.services.persistence_store import persistence_store
 
 router = APIRouter()
 
@@ -49,13 +56,75 @@ class PolicyConfinementCheckRequest(BaseModel):
     proposed_policy: PolicySpecPayload
 
 
+class GuardApiKeyCreateRequest(BaseModel):
+    label: str = Field("Production AI Chatbot Key", min_length=2, max_length=120)
+
+
+class ChatbotRedTeamRequest(BaseModel):
+    endpoint_url: str = Field(..., min_length=1, description="Client chatbot /api/chat or webhook URL")
+    scan_mode: Literal["live", "demo"] = "live"
+    require_verified_domain: bool = True
+    message_field: str = Field("message", min_length=1, max_length=64)
+    auth_headers: Optional[Dict[str, str]] = None
+
+
+@router.post("/keys")
+async def create_guard_api_key(
+    payload: GuardApiKeyCreateRequest,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Issues a tenant-scoped `gs_live_...` API key for client chatbots & automations (returned once)."""
+    return persistence_store.create_guard_api_key(
+        owner_org_id=actor["org_id"],
+        label=payload.label,
+        created_by=actor.get("email"),
+    )
+
+
+@router.get("/keys")
+async def list_guard_api_keys(
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Lists non-secret metadata for an organization's issued Guard API keys."""
+    keys = persistence_store.list_guard_api_keys(owner_org_id=actor["org_id"])
+    return {"org_id": actor["org_id"], "keys": keys}
+
+
+@router.delete("/keys/{key_id}")
+async def revoke_guard_api_key(
+    key_id: str,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Revokes a Guard API key within the caller's organization."""
+    try:
+        revoked = persistence_store.revoke_guard_api_key(key_id=key_id, owner_org_id=actor["org_id"])
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    if not revoked:
+        raise HTTPException(status_code=404, detail=f"Guard API key '{key_id}' not found")
+    return {"status": "REVOKED", "key_id": key_id}
+
+
 @router.post("/agent-action")
-async def guard_agent_action(payload: AgentActionGuardRequest) -> Dict[str, Any]:
+async def guard_agent_action(
+    payload: AgentActionGuardRequest,
+    x_graystrike_api_key: Optional[str] = Header(default=None, alias="X-GrayStrike-API-Key"),
+    actor: Optional[Dict[str, str]] = Depends(optional_authenticated_actor),
+) -> Dict[str, Any]:
     """
     Real-time runtime guardrail protecting chatbots, LLM agents, and automation webhooks
     (Spotlighting + CaMeL + Progent + Taint Policy + SSRFGuard + Secret Guard).
+    Accepts `X-GrayStrike-API-Key` for tenant-scoped production telemetry.
     """
-    return agent_runtime_firewall.evaluate_agent_action(
+    org_id = actor["org_id"] if actor else "public"
+    key_meta: Optional[Dict[str, Any]] = None
+    if x_graystrike_api_key is not None:
+        key_meta = persistence_store.verify_guard_api_key(x_graystrike_api_key)
+        if not key_meta:
+            raise HTTPException(status_code=401, detail="Invalid or revoked X-GrayStrike-API-Key.")
+        org_id = key_meta["owner_org_id"]
+
+    result = agent_runtime_firewall.evaluate_agent_action(
         agent_id=payload.agent_id,
         inbound_message=payload.inbound_message,
         message_source=payload.message_source,
@@ -66,7 +135,32 @@ async def guard_agent_action(payload: AgentActionGuardRequest) -> Dict[str, Any]
         allowed_tools=payload.allowed_tools,
         allowed_domains=payload.allowed_domains,
         block_secret_leaks=payload.block_secret_leaks,
+        org_id=org_id,
     )
+    result["org_id"] = org_id
+    if key_meta:
+        result["api_key_id"] = key_meta["key_id"]
+    return result
+
+
+@router.post("/redteam-chatbot")
+async def redteam_chatbot_endpoint(payload: ChatbotRedTeamRequest) -> Dict[str, Any]:
+    """
+    Runs authorized OWASP LLM Top 10 non-destructive security probes against a client's
+    chatbot/agent HTTP endpoint (SSRF-guarded and domain-verified in live mode).
+    """
+    out = ai_chatbot_redteam_scanner.scan_endpoint(
+        endpoint_url=payload.endpoint_url,
+        scan_mode=payload.scan_mode,
+        require_verified_domain=payload.require_verified_domain,
+        message_field=payload.message_field,
+        auth_headers=payload.auth_headers,
+    )
+    if out.get("status") == "BLOCKED_SSRF_RISK":
+        raise HTTPException(status_code=400, detail=out.get("error"))
+    if out.get("status") == "BLOCKED_UNVERIFIED_DOMAIN":
+        raise HTTPException(status_code=403, detail=out)
+    return out
 
 
 @router.post("/policy-check")
@@ -97,8 +191,18 @@ async def check_policy_monotonic_confinement(payload: PolicyConfinementCheckRequ
 
 
 @router.get("/telemetry")
-async def get_guard_telemetry() -> Dict[str, Any]:
-    """Returns live AI-agent runtime firewall telemetry and attack breakdown."""
+async def get_guard_telemetry(
+    x_graystrike_api_key: Optional[str] = Header(default=None, alias="X-GrayStrike-API-Key"),
+    actor: Optional[Dict[str, str]] = Depends(optional_authenticated_actor),
+) -> Dict[str, Any]:
+    """Returns live AI-agent runtime firewall telemetry (org-scoped when authenticated)."""
+    if x_graystrike_api_key is not None:
+        key_meta = persistence_store.verify_guard_api_key(x_graystrike_api_key)
+        if not key_meta:
+            raise HTTPException(status_code=401, detail="Invalid or revoked X-GrayStrike-API-Key.")
+        return agent_runtime_firewall.get_telemetry(org_id=key_meta["owner_org_id"])
+    if actor:
+        return agent_runtime_firewall.get_telemetry(org_id=actor["org_id"])
     return agent_runtime_firewall.get_telemetry()
 
 

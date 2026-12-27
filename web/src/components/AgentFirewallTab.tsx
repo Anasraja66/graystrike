@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Bot, Check, CheckCircle2, Copy, Loader2, Play, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Bot, Check, CheckCircle2, Copy, KeyRound, Loader2, Play, ShieldAlert, ShieldCheck, Trash2, Zap } from "lucide-react";
 
 type GuardActionResult = {
   decision: "ALLOW" | "BLOCK";
@@ -42,11 +42,49 @@ type BenchmarkResponse = {
 };
 
 type TelemetryResponse = {
+  org_id?: string;
   total_evaluated: number;
   total_allowed: number;
   total_blocked: number;
   block_rate_pct: number;
   avg_latency_ms: number;
+};
+
+type GuardApiKeyItem = {
+  key_id: string;
+  label: string;
+  key_prefix: string;
+  revoked: boolean;
+  created_at: number;
+  last_used_at?: number | null;
+};
+
+type RedTeamResponse = {
+  status: string;
+  scan_mode?: string;
+  endpoint_url?: string;
+  target_domain?: string;
+  ai_safety_score?: number;
+  risk_band?: string;
+  probes_run?: number;
+  findings_count?: number;
+  probes?: Array<{ probe_id: string; owasp: string; passed: boolean; http_status: number }>;
+  findings?: Array<{
+    probe_id: string;
+    owasp: string;
+    cwe: string;
+    severity: string;
+    plain_title: string;
+    business_impact: string;
+    evidence?: string;
+    recommended_fix: string;
+  }>;
+  error?: string;
+  challenge?: {
+    domain: string;
+    dns_txt_record: { host: string; value: string };
+    http_well_known: { url: string; expected_body: string };
+  };
 };
 
 const PRESETS: Array<{
@@ -101,7 +139,7 @@ const REASON_LABELS: Record<string, string> = {
   DENIED_TOOL_NOT_IN_ALLOWLIST: "Action is not permitted by this bot's least-privilege policy",
 };
 
-export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
+export default function AgentFirewallTab({ apiBase, token }: { apiBase: string; token?: string }) {
   const [inboundMsg, setInboundMsg] = useState(PRESETS[0].inbound_message);
   const [msgSource, setMsgSource] = useState<"untrusted_chat" | "untrusted_webhook" | "trusted_user">(PRESETS[0].message_source);
   const [proposedTool, setProposedTool] = useState(PRESETS[0].proposed_tool);
@@ -117,31 +155,130 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
   const [sdkTab, setSdkTab] = useState<"python" | "node" | "n8n">("python");
   const [copiedKey, setCopiedKey] = useState("");
 
-  const loadBenchmarkAndTelemetry = async () => {
-    setBenchLoading(true);
+  // API Key State
+  const [keyLabel, setKeyLabel] = useState("Support Chatbot Key");
+  const [apiKeys, setApiKeys] = useState<GuardApiKeyItem[]>([]);
+  const [createdSecretKey, setCreatedSecretKey] = useState("");
+  const [keyLoading, setKeyLoading] = useState(false);
+  const [keyMsg, setKeyMsg] = useState("");
+
+  // Live Chatbot Red-Team State
+  const [chatEndpoint, setChatEndpoint] = useState("https://elixlumi.com/api/chat");
+  const [redteamLoading, setRedteamLoading] = useState(false);
+  const [redteamResult, setRedteamResult] = useState<RedTeamResponse | null>(null);
+  const [redteamErr, setRedteamErr] = useState("");
+
+  const loadKeys = useCallback(async () => {
+    if (!token) return;
     try {
-      const [bRes, tRes] = await Promise.all([
-        fetch(`${apiBase}/api/v1/guard/benchmark`),
-        fetch(`${apiBase}/api/v1/guard/telemetry`),
-      ]);
-      if (bRes.ok) {
-        const bJson = (await bRes.json()) as BenchmarkResponse;
-        setBenchmark(bJson);
-      }
-      if (tRes.ok) {
-        const tJson = (await tRes.json()) as TelemetryResponse;
-        setTelemetry(tJson);
+      const resp = await fetch(`${apiBase}/api/v1/guard/keys`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { keys?: GuardApiKeyItem[] };
+        setApiKeys(data.keys || []);
       }
     } catch {
-      // Non-fatal in offline preview environments
+      // Non-fatal in test mocks
+    }
+  }, [apiBase, token]);
+
+  const loadBenchmarkAndTelemetry = useCallback(async () => {
+    setBenchLoading(true);
+    try {
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const [bRes, tRes] = await Promise.all([
+        fetch(`${apiBase}/api/v1/guard/benchmark`),
+        fetch(`${apiBase}/api/v1/guard/telemetry`, { headers }),
+      ]);
+      if (bRes.ok) {
+        setBenchmark((await bRes.json()) as BenchmarkResponse);
+      }
+      if (tRes.ok) {
+        setTelemetry((await tRes.json()) as TelemetryResponse);
+      }
+    } catch {
+      // Non-fatal
     } finally {
       setBenchLoading(false);
     }
-  };
+  }, [apiBase, token]);
 
   useEffect(() => {
     void loadBenchmarkAndTelemetry();
-  }, []);
+    void loadKeys();
+  }, [loadBenchmarkAndTelemetry, loadKeys]);
+
+  const handleCreateKey = async () => {
+    if (!token) {
+      setKeyMsg("Sign in to generate API keys for your workspace.");
+      return;
+    }
+    setKeyLoading(true);
+    setKeyMsg("");
+    try {
+      const resp = await fetch(`${apiBase}/api/v1/guard/keys`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ label: keyLabel.trim() || "Production Bot Key" }),
+      });
+      if (resp.ok) {
+        const created = (await resp.json()) as { api_key?: string };
+        if (created.api_key) {
+          setCreatedSecretKey(created.api_key);
+        }
+        await loadKeys();
+      } else {
+        setKeyMsg(`Could not issue API key (HTTP ${resp.status}).`);
+      }
+    } catch (err) {
+      setKeyMsg(`Error creating API key: ${err}`);
+    } finally {
+      setKeyLoading(false);
+    }
+  };
+
+  const handleRevokeKey = async (keyId: string) => {
+    if (!token) return;
+    try {
+      const resp = await fetch(`${apiBase}/api/v1/guard/keys/${keyId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) {
+        await loadKeys();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRunChatbotRedteam = async (mode: "live" | "demo") => {
+    setRedteamLoading(true);
+    setRedteamErr("");
+    setRedteamResult(null);
+    try {
+      const resp = await fetch(`${apiBase}/api/v1/guard/redteam-chatbot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint_url: chatEndpoint, scan_mode: mode, require_verified_domain: mode === "live" }),
+      });
+      const data = (await resp.json()) as RedTeamResponse & { detail?: RedTeamResponse | string };
+      if (!resp.ok) {
+        if (resp.status === 403 && data.detail && typeof data.detail === "object") {
+          setRedteamResult(data.detail);
+        } else {
+          setRedteamErr(typeof data.detail === "string" ? data.detail : `Scan failed (HTTP ${resp.status})`);
+        }
+      } else {
+        setRedteamResult(data);
+      }
+    } catch (err) {
+      setRedteamErr(`Could not probe chatbot endpoint: ${err}`);
+    } finally {
+      setRedteamLoading(false);
+    }
+  };
 
   const applyPreset = (presetId: string) => {
     const found = PRESETS.find((p) => p.id === presetId);
@@ -167,9 +304,15 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
     }
 
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (createdSecretKey) {
+        headers["X-GrayStrike-API-Key"] = createdSecretKey;
+      } else if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const resp = await fetch(`${apiBase}/api/v1/guard/agent-action`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           agent_id: "dashboard-live-guard",
           inbound_message: inboundMsg,
@@ -183,10 +326,7 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
       } else {
         const data = (await resp.json()) as GuardActionResult;
         setActionResult(data);
-        const tRes = await fetch(`${apiBase}/api/v1/guard/telemetry`);
-        if (tRes.ok) {
-          setTelemetry((await tRes.json()) as TelemetryResponse);
-        }
+        await loadBenchmarkAndTelemetry();
       }
     } catch (err) {
       setActionErr(`Could not reach GrayStrike Guard API: ${err}`);
@@ -203,13 +343,14 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
     setTimeout(() => setCopiedKey(""), 2000);
   };
 
-  const activeSdkCode = benchmark?.sdk_snippets
+  const rawSdk = benchmark?.sdk_snippets
     ? sdkTab === "python"
       ? benchmark.sdk_snippets.python_fastapi_or_agent || ""
       : sdkTab === "node"
         ? benchmark.sdk_snippets.node_nextjs_chatbot || ""
         : benchmark.sdk_snippets.n8n_or_zapier_http_node || ""
     : "";
+  const activeSdkCode = createdSecretKey ? rawSdk.replace(/gs_live_YOUR_API_KEY/g, createdSecretKey) : rawSdk;
 
   return (
     <div style={{ display: "grid", gap: "18px" }}>
@@ -226,12 +367,7 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
               Checks incoming messages and outgoing bot actions in real time—blocking hidden prompt hijacks, secret key leaks, and unsafe webhook targets without slowing customer chats.
             </p>
           </div>
-          <button
-            type="button"
-            className="gs-btn gs-btn-primary gs-btn-sm"
-            disabled={benchLoading}
-            onClick={loadBenchmarkAndTelemetry}
-          >
+          <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={benchLoading} onClick={loadBenchmarkAndTelemetry}>
             {benchLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
             Re-Run Deep-Tech Benchmark
           </button>
@@ -263,7 +399,7 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
               {benchmark ? `${benchmark.p95_latency_ms} ms` : "< 1 ms"}
             </div>
             <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-              {telemetry ? `${telemetry.total_evaluated} live checks logged` : "Deterministic sub-ms check"}
+              {telemetry ? `${telemetry.total_evaluated} workspace checks` : "Deterministic sub-ms check"}
             </span>
           </div>
           <div className="gs-finding-item" style={{ margin: 0 }}>
@@ -273,6 +409,115 @@ export default function AgentFirewallTab({ apiBase }: { apiBase: string }) {
             </div>
             <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>Progent SMT Confinement</span>
           </div>
+        </div>
+      </div>
+
+      {/* Live Chatbot Red-Team Scanner + API Keys */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
+        <div className="gs-dash-panel">
+          <h3 style={{ margin: "0 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
+            <Bot size={18} aria-hidden="true" /> Live AI Chatbot Endpoint Scanner
+          </h3>
+          <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--ink-secondary)" }}>
+            Test your live chatbot API (e.g. <code>/api/chat</code>) against OWASP LLM Top 10 prompt injection, system-prompt leaks, and unauthenticated tool abuse.
+          </p>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <input
+              type="url"
+              value={chatEndpoint}
+              onChange={(e) => setChatEndpoint(e.target.value)}
+              placeholder="https://yourdomain.com/api/chat"
+              style={{ flex: 1, minWidth: "200px", padding: "8px 10px", borderRadius: "8px", border: "1px solid #d5e2db", fontSize: "13px" }}
+            />
+            <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={redteamLoading} onClick={() => handleRunChatbotRedteam("live")}>
+              {redteamLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+              Scan Live Endpoint
+            </button>
+            <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={redteamLoading} onClick={() => handleRunChatbotRedteam("demo")}>
+              Safe Sample Demo
+            </button>
+          </div>
+          {redteamErr && <p style={{ color: "#b91c1c", fontSize: "13px", marginTop: "8px" }}>{redteamErr}</p>}
+          {redteamResult && (
+            <div className="gs-finding-item" style={{ marginTop: "12px" }}>
+              {redteamResult.status === "BLOCKED_UNVERIFIED_DOMAIN" ? (
+                <div>
+                  <span className="gs-pill gs-pill-amber">Ownership Verification Required</span>
+                  <p style={{ margin: "8px 0 4px", fontSize: "13px" }}>{redteamResult.error}</p>
+                  {redteamResult.challenge && (
+                    <pre className="gs-code-snippet" style={{ fontSize: "11px" }}>
+                      {`TXT ${redteamResult.challenge.dns_txt_record.host} -> ${redteamResult.challenge.dns_txt_record.value}`}
+                    </pre>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <div className="gs-finding-head">
+                    <span className="gs-pill gs-pill-green">AI Bot Safety Score: {redteamResult.ai_safety_score}/100</span>
+                    <span className="gs-pill gs-pill-amber">{redteamResult.findings_count} Risk(s) Found</span>
+                  </div>
+                  {(redteamResult.findings || []).map((f) => (
+                    <div key={f.probe_id} style={{ marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #e6eee9", fontSize: "12px" }}>
+                      <strong>[{f.severity}] {f.plain_title}</strong> ({f.owasp})
+                      <p style={{ margin: "4px 0 0", color: "var(--ink-secondary)" }}>{f.business_impact}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="gs-dash-panel">
+          <h3 style={{ margin: "0 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
+            <KeyRound size={18} aria-hidden="true" /> Client Firewall API Keys (<code>gs_live_...</code>)
+          </h3>
+          <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--ink-secondary)" }}>
+            Issue API keys to authenticate your chatbots, Next.js API routes, and n8n webhooks with isolated organization telemetry.
+          </p>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <input
+              type="text"
+              value={keyLabel}
+              onChange={(e) => setKeyLabel(e.target.value)}
+              placeholder="e.g. UK Support Bot Key"
+              style={{ flex: 1, minWidth: "170px", padding: "8px 10px", borderRadius: "8px", border: "1px solid #d5e2db", fontSize: "13px" }}
+            />
+            <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={keyLoading} onClick={handleCreateKey}>
+              {keyLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <KeyRound size={14} aria-hidden="true" />}
+              Generate Key
+            </button>
+          </div>
+          {keyMsg && <p style={{ color: "#b91c1c", fontSize: "12px", marginTop: "6px" }}>{keyMsg}</p>}
+          {createdSecretKey && (
+            <div className="gs-finding-item" style={{ marginTop: "10px", borderColor: "#86efac" }}>
+              <div style={{ fontSize: "12px", fontWeight: 600, color: "#166534", marginBottom: "4px" }}>
+                Copy now (embedded into SDK snippets below):
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <code style={{ fontSize: "12px", wordBreak: "break-all" }}>{createdSecretKey}</code>
+                <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleCopy("apikey", createdSecretKey)}>
+                  {copiedKey === "apikey" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+          )}
+          {apiKeys.length > 0 && (
+            <div style={{ display: "grid", gap: "6px", marginTop: "10px" }}>
+              {apiKeys.slice(0, 4).map((k) => (
+                <div key={k.key_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", padding: "6px 10px", borderRadius: "8px", background: "#f7fbf8", border: "1px solid #e1ede5" }}>
+                  <span><strong>{k.label}</strong> · <code>{k.key_prefix}</code></span>
+                  {k.revoked ? (
+                    <span className="gs-pill gs-pill-amber">Revoked</span>
+                  ) : (
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleRevokeKey(k.key_id)}>
+                      <Trash2 size={12} aria-hidden="true" /> Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
