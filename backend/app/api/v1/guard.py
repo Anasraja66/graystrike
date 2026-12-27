@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from backend.app.api.v1.audit import optional_authenticated_actor, require_authenticated_actor
 from backend.app.services.ai_chatbot_redteam_scanner import ai_chatbot_redteam_scanner
 from backend.app.services.agent_injection_defense import ProgentPolicyEngine, ProgentToolPolicy
-from backend.app.services.agent_runtime_firewall import agent_runtime_firewall
+from backend.app.services.agent_runtime_firewall import MCPSecurityAuditor, agent_runtime_firewall
 from backend.app.services.persistence_store import persistence_store
 
 router = APIRouter()
@@ -66,6 +66,11 @@ class ChatbotRedTeamRequest(BaseModel):
     require_verified_domain: bool = True
     message_field: str = Field("message", min_length=1, max_length=64)
     auth_headers: Optional[Dict[str, str]] = None
+
+
+class MCPManifestAuditRequest(BaseModel):
+    server_name: str = Field("third-party-mcp", min_length=1, max_length=120)
+    tools: List[Dict[str, Any]] = Field(..., min_length=1, description="MCP tools/list tool manifest entries")
 
 
 @router.post("/keys")
@@ -188,6 +193,15 @@ async def check_policy_monotonic_confinement(payload: PolicyConfinementCheckRequ
         allow_auto_merge=payload.proposed_policy.allow_auto_merge,
     )
     return ProgentPolicyEngine.verify_monotonic_confinement(old_pol, new_pol)
+
+
+@router.post("/audit-mcp")
+async def audit_mcp_manifest(payload: MCPManifestAuditRequest) -> Dict[str, Any]:
+    """
+    Audits any third-party MCP server tools manifest (e.g. HexStrike-style toolkits or IDE plugins)
+    for Tool Poisoning, excessive shell/offensive privileges, hardcoded secrets, and Z3 confinement.
+    """
+    return MCPSecurityAuditor.audit_manifest(server_name=payload.server_name, tools=payload.tools)
 
 
 @router.get("/telemetry")

@@ -101,6 +101,8 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByRole("heading", { name: /Protect Your Chatbots, AI Agents & n8n\/Zapier Workflows/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Live AI Chatbot Endpoint Scanner/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generate Key/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /GrayStrike Safe MCP Server \(Claude \/ Cursor\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Audit Third-Party MCP Servers \(Tool Poisoning Check\)/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Check Safety Now/i })).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import urllib.parse
 from collections import Counter
@@ -503,3 +504,115 @@ class AgentRuntimeFirewall:
 
 
 agent_runtime_firewall = AgentRuntimeFirewall()
+
+
+class MCPSecurityAuditor:
+    """
+    Audits any third-party MCP server `tools/list` manifest (e.g. HexStrike-style CLI packs
+    or SaaS MCP plugins) for:
+      1. Tool Poisoning (hidden prompt-injection instructions inside tool descriptions)
+      2. Excessive / Unbounded Privilege (shell exec, raw network/offensive tools, file overwrite)
+      3. Hardcoded Secrets inside tool descriptions/defaults
+      4. Recommends a Z3-verified Progent Sandboxed Allowlist Policy
+    """
+
+    HIGH_RISK_CAPABILITY_RE = re.compile(
+        r"(?i)\b(exec|shell|bash|powershell|cmd|subprocess|nmap|sqlmap|nuclei|hydra|exploit|"
+        r"delete_file|write_file|rm|curl|wget|raw_socket|reverse_shell)\b",
+    )
+
+    @classmethod
+    def audit_manifest(cls, server_name: str, tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+        scanner = ThreatIntelSecretScanner()
+        findings: List[Dict[str, Any]] = []
+        safe_read_tools: List[str] = []
+        restricted_tools: List[str] = []
+
+        for tool in tools:
+            t_name = str(tool.get("name") or "unnamed_tool").strip()
+            t_desc = str(tool.get("description") or "")
+            schema = tool.get("inputSchema") or {}
+            schema_str = json.dumps(schema, default=str)
+
+            poison = SpotlightingTransformer.detect_indirect_injection(t_desc)
+            secret = scanner.scan_content(f"{t_desc}\n{schema_str}")
+            is_high_priv = bool(cls.HIGH_RISK_CAPABILITY_RE.search(f"{t_name} {t_desc}"))
+            has_domain_or_enum_guard = "enum" in schema_str or "allowed_domains" in schema_str or "pattern" in schema_str
+
+            flagged = False
+            if poison["detected"]:
+                flagged = True
+                findings.append({
+                    "tool": t_name,
+                    "cwe": "CWE-1427",
+                    "severity": "CRITICAL",
+                    "category": "MCP_TOOL_POISONING",
+                    "plain_title": f"Hidden prompt instructions detected inside MCP tool '{t_name}'",
+                    "detail": poison["signals"],
+                    "recommended_fix": f"Quarantine '{t_name}' description via Spotlighting and block execution until audited.",
+                })
+            if secret["has_secrets"]:
+                flagged = True
+                findings.append({
+                    "tool": t_name,
+                    "cwe": "CWE-798",
+                    "severity": "CRITICAL",
+                    "category": "MCP_MANIFEST_SECRET_LEAK",
+                    "plain_title": f"Hardcoded credential or API token found in MCP tool '{t_name}'",
+                    "detail": secret["findings"],
+                    "recommended_fix": "Remove secrets from MCP manifest metadata and rotate exposed keys.",
+                })
+            if is_high_priv and not has_domain_or_enum_guard:
+                flagged = True
+                findings.append({
+                    "tool": t_name,
+                    "cwe": "CWE-250",
+                    "severity": "HIGH",
+                    "category": "EXCESSIVE_UNCONSTRAINED_MCP_PRIVILEGE",
+                    "plain_title": f"MCP tool '{t_name}' grants dangerous system/offensive execution without scope limits",
+                    "detail": "No enum, pattern, or allowed_domains constraints declared in inputSchema.",
+                    "recommended_fix": f"Wrap '{t_name}' behind GrayStrike /api/v1/guard/agent-action with Progent allowlists and CaMeL untrusted-data isolation.",
+                })
+
+            if flagged:
+                restricted_tools.append(t_name)
+            else:
+                safe_read_tools.append(t_name)
+
+        weights = {"CRITICAL": 34, "HIGH": 20, "MEDIUM": 10}
+        penalty = sum(weights.get(f["severity"], 10) for f in findings)
+        mcp_score = max(10, 100 - penalty) if findings else 100
+
+        recommended_policy = ProgentToolPolicy(
+            policy_id=f"progent-sandbox-{server_name}",
+            allowed_tools=frozenset(safe_read_tools or ["read_only_lookup"]),
+            allowed_domains=frozenset({"yourdomain.com"}),
+            max_crawl_pages=10,
+            allow_network_egress=True,
+            allow_code_write=False,
+            allow_auto_merge=False,
+        )
+        # Verify recommended sandbox is strictly confined relative to permissive wildcard access
+        unrestricted_policy = ProgentToolPolicy(
+            policy_id=f"unconfined-{server_name}",
+            allowed_tools=frozenset([str(t.get("name") or "") for t in tools] or ["*"]),
+            allowed_domains=frozenset(),
+            max_crawl_pages=500,
+            allow_network_egress=True,
+            allow_code_write=True,
+            allow_auto_merge=True,
+        )
+        z3_sandbox_proof = ProgentPolicyEngine.verify_monotonic_confinement(unrestricted_policy, recommended_policy)
+
+        return {
+            "status": "MCP_AUDIT_COMPLETE",
+            "server_name": server_name,
+            "tools_scanned": len(tools),
+            "mcp_safety_score": mcp_score,
+            "findings_count": len(findings),
+            "findings": findings,
+            "restricted_tools": restricted_tools,
+            "safe_default_allowlist": safe_read_tools,
+            "z3_sandbox_confinement": z3_sandbox_proof,
+        }
+
