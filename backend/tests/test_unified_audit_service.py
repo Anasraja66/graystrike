@@ -807,6 +807,37 @@ def test_team_fix_request_endpoint_and_tenant_isolation():
         assert body["status"] == "REQUESTED"
         assert body["request_id"].startswith("req_")
         assert "client-site.co.uk" in body["handoff_summary"]
+        assert "team_email_notified" in body
+        assert "notification_note" in body
+
+        # Opted-in SMTP notification dispatches cleanly via shared helper
+        from unittest.mock import patch as _patch
+        with _patch.dict(
+            "os.environ",
+            {
+                "GRAYSTRIKE_ENABLE_SMTP_ALERTS": "1",
+                "SMTP_HOST": "smtp.example.com",
+                "SMTP_PORT": "587",
+                "SMTP_USER": "alerts@graystrike.co.uk",
+                "SMTP_PASSWORD": "test-password",
+                "GRAYSTRIKE_SUPPORT_EMAIL": "team@graystrike.co.uk",
+            },
+        ):
+            with _patch("backend.app.services.email_notifier.smtplib.SMTP") as mock_smtp:
+                ok_smtp = client.post(
+                    f"/api/v1/audit/{audit_id}/team-request",
+                    headers={"Authorization": f"Bearer {tok_a}"},
+                    json={
+                        "target_domain": "client-site.co.uk",
+                        "security_score": 44,
+                        "findings_count": 3,
+                        "preferred_channel": "email",
+                        "contact_handle": "owner-a@teamfix.co.uk",
+                    },
+                )
+        assert ok_smtp.status_code == 200
+        assert ok_smtp.json()["team_email_notified"] is True
+        mock_smtp.return_value.__enter__.return_value.send_message.assert_called_once()
 
         list_a = client.get("/api/v1/audit/team-requests", headers={"Authorization": f"Bearer {tok_a}"})
         assert list_a.status_code == 200

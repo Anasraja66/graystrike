@@ -1,6 +1,7 @@
 import hashlib
 import html
 import json
+import os
 import re
 import time
 import uuid
@@ -20,6 +21,7 @@ from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_servi
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.continuous_monitor_service import continuous_monitor_service
+from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
@@ -437,7 +439,27 @@ async def submit_team_fix_request(
         raise HTTPException(status_code=403, detail=str(perm_err))
     if not saved:
         raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
-    return saved
+
+    team_inbox = (
+        os.getenv("GRAYSTRIKE_SUPPORT_EMAIL")
+        or os.getenv("SMTP_USER")
+        or "security@graystrike.co.uk"
+    )
+    email_res = send_security_notification(
+        recipient=team_inbox,
+        subject=f"[GrayStrike Fix Request] {clean_domain} ({req_id}) · Score {payload.security_score}/100",
+        body=(
+            f"{record['handoff_summary']}\n"
+            f"Requester: {actor['email']}\n"
+            f"Audit ID: {audit_id}\n"
+            f"Notes: {record['notes'] or 'None'}\n"
+        ),
+    )
+    return {
+        **saved,
+        "team_email_notified": bool(email_res.get("sent", False)),
+        "notification_note": email_res.get("reason") or f"Email dispatched to {team_inbox}",
+    }
 
 
 @router.get("/monitors")

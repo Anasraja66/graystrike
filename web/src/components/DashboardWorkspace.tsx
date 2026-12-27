@@ -342,6 +342,7 @@ export default function DashboardWorkspace() {
   const [monEmail, setMonEmail] = useState("");
   const [monLoading, setMonLoading] = useState(false);
   const [monMsg, setMonMsg] = useState("");
+  const [billingPlan, setBillingPlan] = useState("FREE");
 
   const handleSignOut = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -383,6 +384,15 @@ export default function DashboardWorkspace() {
         setMonitors(Array.isArray(monData.monitors) ? monData.monitors : []);
         setMonitorAlerts(Array.isArray(monData.alerts) ? monData.alerts : []);
         setUnackAlertsCount(Number(monData.unacknowledged_count || 0));
+      }
+      const billRes = await fetch(`${API_BASE}/api/v1/billing/status`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (billRes.ok) {
+        const billData = await billRes.json();
+        if (billData.current_plan) {
+          setBillingPlan(String(billData.current_plan).toUpperCase());
+        }
       }
     } finally {
       setLogsLoading(false);
@@ -1029,9 +1039,14 @@ export default function DashboardWorkspace() {
           <div className="gs-dash-org">
             <strong>{user?.org_name || "Security Workspace"}</strong>
             <span>{user?.email || "Authenticated Member"}</span>
-            <span className="gs-pill gs-pill-green" style={{ marginTop: "8px" }}>
-              {String(user?.role || "owner").toUpperCase()}
-            </span>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+              <span className="gs-pill gs-pill-green">
+                {String(user?.role || "owner").toUpperCase()}
+              </span>
+              <span className="gs-pill gs-pill-amber">
+                {billingPlan} PLAN
+              </span>
+            </div>
           </div>
 
           <nav className="gs-dash-nav">
@@ -1053,6 +1068,9 @@ export default function DashboardWorkspace() {
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <Link href="/pricing" className="gs-btn gs-btn-dark-outline gs-btn-sm">
+            Plans &amp; Upgrade
+          </Link>
           <Link href="/" className="gs-btn gs-btn-dark-outline gs-btn-sm">
             Public Website
           </Link>

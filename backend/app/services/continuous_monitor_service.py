@@ -7,15 +7,14 @@ detects score drops or threshold breaches, persists alert receipts, and runs due
 from __future__ import annotations
 
 import asyncio
-from email.message import EmailMessage
 import logging
 import os
-import smtplib
 import time
 import uuid
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.domain_verification import domain_verification_service
+from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 from backend.app.services.unified_audit_service import AuditRequest, UnifiedAuditService
@@ -179,36 +178,13 @@ class ContinuousMonitorService:
 
         persistence_store.upsert_monitor(monitor)
         if alert_record and monitor.get("alert_email"):
-            self._dispatch_optional_email_alert(monitor["alert_email"], alert_record)
+            send_security_notification(
+                recipient=monitor["alert_email"],
+                subject=f"[GrayStrike Alert] {alert_record['target_domain']} ({alert_record['severity']})",
+                body=alert_record["message"],
+            )
 
         return {"monitor": monitor, "alert": alert_record, "audit": audit_res}
-
-    @staticmethod
-    def _dispatch_optional_email_alert(recipient: str, alert_record: Dict[str, Any]) -> bool:
-        """Sends an SMTP email alert strictly when explicitly opted in and SMTP credentials are configured."""
-        if os.getenv("GRAYSTRIKE_ENABLE_SMTP_ALERTS", "").strip() != "1":
-            return False
-        host = os.getenv("SMTP_HOST", "").strip()
-        port = int(os.getenv("SMTP_PORT", "587") or 587)
-        user = os.getenv("SMTP_USER", "").strip()
-        password = os.getenv("SMTP_PASSWORD", "").strip()
-        if not (host and user and password) or "your_" in user:
-            return False
-
-        msg = EmailMessage()
-        msg["Subject"] = f"[GrayStrike Alert] {alert_record['target_domain']} ({alert_record['severity']})"
-        msg["From"] = user
-        msg["To"] = recipient
-        msg.set_content(alert_record["message"])
-        try:
-            with smtplib.SMTP(host, port, timeout=4.0) as smtp:
-                smtp.starttls()
-                smtp.login(user, password)
-                smtp.send_message(msg)
-            return True
-        except Exception as exc:
-            logger.warning("Optional SMTP alert failed for %s: %s", recipient, exc)
-            return False
 
     def list_org_monitoring(self, owner_org_id: str) -> Dict[str, Any]:
         monitors = persistence_store.list_monitors(owner_org_id=owner_org_id, limit=50)

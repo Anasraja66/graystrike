@@ -167,6 +167,7 @@ export default function GrayStrikeLanding() {
                 </button>
                 <a href="#protection" onClick={() => setFeaturesOpen(false)}>Defense</a>
                 <a href="#features" onClick={() => setFeaturesOpen(false)}>Reports</a>
+                <Link href="/pricing" onClick={() => setFeaturesOpen(false)}>Pricing</Link>
                 <Link href="/dashboard" onClick={() => setFeaturesOpen(false)}>Dashboard</Link>
               </div>
             </div>
@@ -549,8 +550,9 @@ export default function GrayStrikeLanding() {
             <div className="gs-footer-col">
               <h4>Governance</h4>
               <ul>
-                <li><a href="#features">Scope &amp; Ownership</a></li>
-                <li><a href="#protection">Zero Silent Edits</a></li>
+                <li><Link href="/pricing">Pricing &amp; Plans</Link></li>
+                <li><Link href="/privacy">Privacy &amp; Token Safety</Link></li>
+                <li><Link href="/terms">Terms &amp; Scope</Link></li>
                 <li><Link href="/audit-console">Signed Audit Receipts</Link></li>
               </ul>
             </div>
@@ -583,8 +585,9 @@ export default function GrayStrikeLanding() {
           <div className="gs-footer-bottom">
             <span>© GrayStrike, 2026.</span>
             <div className="gs-footer-legal-links">
-              <a href="#features">Scope Policy</a>
-              <a href="#protection">Security</a>
+              <Link href="/pricing">Pricing</Link>
+              <Link href="/privacy">Privacy Policy</Link>
+              <Link href="/terms">Terms of Use</Link>
               <Link href="/audit-console">Trust &amp; Approvals</Link>
               <a href="https://github.com/Anasraja66/graystrike" target="_blank" rel="noreferrer">GitHub</a>
             </div>

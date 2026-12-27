@@ -1430,9 +1430,15 @@ a {
 .gs-dash-org span.gs-pill-green {
   display: inline-flex;
   width: fit-content;
-  margin-top: 8px;
   color: var(--emerald-text);
   background: var(--bg-mint-soft);
+}
+
+.gs-dash-org span.gs-pill-amber {
+  display: inline-flex;
+  width: fit-content;
+  color: var(--amber-text);
+  background: var(--amber-soft);
 }
 
 .gs-dash-nav {
@@ -1624,6 +1630,83 @@ a {
   color: var(--ink-secondary);
 }
 
+.gs-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 28px;
+}
+
+.gs-pricing-card {
+  padding: 28px;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.gs-pricing-popular {
+  border-color: var(--emerald);
+  box-shadow: 0 20px 44px rgba(3, 41, 36, 0.08);
+}
+
+.gs-pricing-price {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--teal-deep);
+  line-height: 1.1;
+}
+
+.gs-pricing-price small {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.gs-pricing-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+
+.gs-pricing-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.gs-legal-card {
+  padding: 28px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 18px;
+}
+
+.gs-legal-card h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--teal-deep);
+}
+
+.gs-legal-card p,
+.gs-legal-card li {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+
 @media (max-width: 980px) {
   .gs-hero-grid,
   .gs-defense-card,
@@ -1633,7 +1716,8 @@ a {
   .gs-auth-shell,
   .gs-dash-shell,
   .gs-dash-kpi-grid,
-  .gs-access-cards {
+  .gs-access-cards,
+  .gs-pricing-grid {
     grid-template-columns: 1fr;
   }
   .gs-nav-links,

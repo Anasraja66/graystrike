@@ -5,6 +5,9 @@ import GrayStrikeLanding from "@/components/GrayStrikeLanding";
 import AuthSplitView from "@/components/AuthSplitView";
 import DashboardWorkspace from "@/components/DashboardWorkspace";
 import AuditConsolePage from "@/app/audit-console/page";
+import PricingView from "@/components/PricingView";
+import PrivacyPage from "@/app/privacy/page";
+import TermsPage from "@/app/terms/page";
 
 const pushMock = vi.fn();
 const routerMock = { push: pushMock };
@@ -100,5 +103,19 @@ describe("GrayStrike Next.js App", () => {
     render(<AuditConsolePage />);
     expect(screen.getByRole("heading", { name: /Team Approval & Audit History/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Sign in to Console/i })).toBeInTheDocument();
+  });
+
+  it("renders Pricing, Privacy Policy, and Terms of Service pages cleanly", () => {
+    render(<PricingView />);
+    expect(screen.getByRole("heading", { name: /Website protection built for business clarity/i })).toBeInTheDocument();
+    expect(screen.getByText(/Business Growth/i)).toBeInTheDocument();
+    cleanup();
+
+    render(<PrivacyPage />);
+    expect(screen.getByRole("heading", { name: /Privacy & Temporary Credential Safety Policy/i })).toBeInTheDocument();
+    cleanup();
+
+    render(<TermsPage />);
+    expect(screen.getByRole("heading", { name: /Terms of Service & Authorized Security Scope/i })).toBeInTheDocument();
   });
 });
