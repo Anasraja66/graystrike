@@ -380,6 +380,7 @@ class GitHubRemediationBot:
             "consensus_decision": debate_result["consensus_metrics"]["decision"],
             "smt_status": debate_result["consensus_metrics"]["smt_prover_status"],
             "remediation_branch": remediation_branch,
+            "repaired_code": repaired_snippet,
             "regression_verification": regression_report,
             "approval_gate": approval_gate,
             "github_comment_markdown": review_markdown,

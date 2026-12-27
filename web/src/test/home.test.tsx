@@ -1,15 +1,16 @@
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import GrayStrikeLanding from "@/components/GrayStrikeLanding";
 import AuthSplitView from "@/components/AuthSplitView";
 import DashboardWorkspace from "@/components/DashboardWorkspace";
 import AuditConsolePage from "@/app/audit-console/page";
 
 const pushMock = vi.fn();
+const routerMock = { push: pushMock };
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: pushMock }),
+  useRouter: () => routerMock,
 }));
 
 describe("GrayStrike Next.js App", () => {
@@ -50,9 +51,37 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByText(/Live Risk Alerts/i)).toBeInTheDocument();
   });
 
+  afterEach(() => {
+    cleanup();
+    window.sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
   it("renders Dashboard auth prompt when unauthenticated cleanly", () => {
     render(<DashboardWorkspace />);
     expect(screen.getByRole("heading", { name: /Sign in to open your GrayStrike Dashboard/i })).toBeInTheDocument();
+  });
+
+  it("renders dual-track Business Owner and Developer access hub when signed in", async () => {
+    window.sessionStorage.setItem("gs_access_token", "test-token");
+    window.sessionStorage.setItem(
+      "gs_auth_user",
+      JSON.stringify({ id: "u1", email: "owner@company.co.uk", org_name: "Test Co", role: "owner" }),
+    );
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ logs: [], requests: [], email: "owner@company.co.uk", org_name: "Test Co", role: "owner" }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DashboardWorkspace />);
+    expect(screen.getByRole("tab", { name: /Business Owner \(No Code\)/i })).toBeInTheDocument();
+    const devTab = screen.getByRole("tab", { name: /Developer \(GitHub & Server\)/i });
+    expect(devTab).toBeInTheDocument();
+    fireEvent.click(devTab);
+    expect(screen.getByText(/GitHub Auto-Fix Pull Request/i)).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 
   it("renders Team Approval Console sign-in gate cleanly", () => {

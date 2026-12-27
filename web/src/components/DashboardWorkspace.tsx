@@ -10,10 +10,12 @@ import {
   Code2,
   Copy,
   Download,
+  ExternalLink,
   GitBranch,
   Globe,
   Layers,
   Loader2,
+  Lock,
   LogOut,
   Radar,
   RefreshCw,
@@ -23,6 +25,61 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+
+type HostingPlatform = "cloudflare" | "hostinger" | "wordpress" | "github" | "unknown";
+
+const PLATFORM_ACCESS_GUIDES: Record<
+  HostingPlatform,
+  { label: string; headline: string; step: string }
+> = {
+  cloudflare: {
+    label: "Cloudflare",
+    headline: "Zero hosting password needed",
+    step: "Share a temporary Cloudflare WAF/DNS token below, or invite security@graystrike.co.uk as a Domain Collaborator—remove anytime.",
+  },
+  hostinger: {
+    label: "Hostinger / cPanel",
+    headline: "No main password needed",
+    step: "In Hostinger -> Account Sharing, click Grant Access and invite security@graystrike.co.uk for temporary setup.",
+  },
+  wordpress: {
+    label: "WordPress Site",
+    headline: "Simple plugin or temporary admin",
+    step: "Use our Copy Fix rules on your host or add a temporary WordPress Admin for security@graystrike.co.uk and delete it once verified.",
+  },
+  github: {
+    label: "GitHub Repository",
+    headline: "Safe Pull Request only (never touches live main)",
+    step: "Paste your owner/repo name in GitHub Code Review—GrayStrike opens an isolated Pull Request for your team to approve.",
+  },
+  unknown: {
+    label: "Not Sure (Guide Me)",
+    headline: "Zero setup required from you",
+    step: "Submit your scan below—our engineers check who hosts your domain and message you the 1-click invite link.",
+  },
+};
+
+function getFixPlacementHint(cwe: string, copyFix: string): string {
+  const cweUpper = String(cwe || "").toUpperCase();
+  const fixLower = String(copyFix || "").toLowerCase();
+  if (cweUpper === "CWE-290" || fixLower.includes("txt") || fixLower.includes("dmarc") || fixLower.includes("spf")) {
+    return "Domain DNS Panel (Hostinger, Cloudflare, or GoDaddy)";
+  }
+  if (
+    cweUpper === "CWE-319" ||
+    cweUpper === "CWE-1021" ||
+    cweUpper === "CWE-693" ||
+    cweUpper === "CWE-942" ||
+    cweUpper === "CWE-200" ||
+    cweUpper === "CWE-16" ||
+    fixLower.includes("nginx") ||
+    fixLower.includes("header") ||
+    fixLower.includes("app.disable")
+  ) {
+    return "1-Click Cloud Shield (Cloudflare) or Hosting Server Headers";
+  }
+  return "Website Source Code or GitHub Auto-Fix PR";
+}
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "gs_access_token";
@@ -136,11 +193,21 @@ export default function DashboardWorkspace() {
     domain: string;
     provider: string;
     active_waf_rules: number;
+    remote_deployed?: boolean;
+    deployment_mode?: string;
+    deployment_note?: string;
+    remote_error?: string | null;
+    remote_ruleset_id?: string | null;
     rules: Array<{ cwe: string; rule_name: string; rule_snippet: string }>;
   } | null>(null);
 
-  // Shield & EASM state
+  // Dual-mode user comfort & Cloudflare/Shield connect state
+  const [userTrack, setUserTrack] = useState<"business" | "developer">("business");
   const [wafProvider, setWafProvider] = useState<"cloudflare" | "nginx">("cloudflare");
+  const [cfZoneId, setCfZoneId] = useState("");
+  const [cfApiToken, setCfApiToken] = useState("");
+  const [shieldLoading, setShieldLoading] = useState(false);
+  const [shieldMsg, setShieldMsg] = useState("");
   const [easmTarget, setEasmTarget] = useState("example.com");
   const [easmLoading, setEasmLoading] = useState(false);
   const [easmOutput, setEasmOutput] = useState<Record<string, unknown> | null>(null);
@@ -173,6 +240,8 @@ export default function DashboardWorkspace() {
   const [ghOwner, setGhOwner] = useState("Anasraja66");
   const [ghRepo, setGhRepo] = useState("graystrike");
   const [ghBranch, setGhBranch] = useState("main");
+  const [ghToken, setGhToken] = useState("");
+  const [ghFilePath, setGhFilePath] = useState("src/api/orders.js");
   const [sastLoading, setSastLoading] = useState(false);
   const [sastResult, setSastResult] = useState<Record<string, unknown> | null>(null);
   const [prSnippet, setPrSnippet] = useState(
@@ -180,6 +249,8 @@ export default function DashboardWorkspace() {
   );
   const [prLoading, setPrLoading] = useState(false);
   const [prResult, setPrResult] = useState<Record<string, unknown> | null>(null);
+  const [prCreateLoading, setPrCreateLoading] = useState(false);
+  const [prCreateResult, setPrCreateResult] = useState<Record<string, unknown> | null>(null);
   const [prDecisionMsg, setPrDecisionMsg] = useState("");
 
   // CVE Threat Intel & Dependency Scan state
@@ -216,6 +287,7 @@ export default function DashboardWorkspace() {
   const [swarmData, setSwarmData] = useState<Record<string, unknown> | null>(null);
   const [teamRequests, setTeamRequests] = useState<TeamFixTicket[]>([]);
   const [teamFormOpen, setTeamFormOpen] = useState(false);
+  const [teamPlatform, setTeamPlatform] = useState<HostingPlatform>("cloudflare");
   const [teamChannel, setTeamChannel] = useState<"whatsapp" | "email" | "call">("whatsapp");
   const [teamContact, setTeamContact] = useState("");
   const [teamNotes, setTeamNotes] = useState("");
@@ -349,7 +421,6 @@ export default function DashboardWorkspace() {
           if (r.ok) {
             const me = (await r.json()) as AuthUser;
             setUser(me);
-            setTeamContact((prev) => prev || me.email || "");
             window.sessionStorage.setItem(USER_KEY, JSON.stringify(me));
           }
         })
@@ -395,25 +466,82 @@ export default function DashboardWorkspace() {
   async function activateCloudShield(providerOverride?: "cloudflare" | "nginx") {
     const target = auditResult?.target_url || scanUrl;
     const provider = providerOverride || wafProvider;
-    const res = await fetch(`${API_BASE}/api/v1/audit/enable-cloud-shield`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        target_url: target,
-        cwe_ids: (auditResult?.findings || []).map((f) => f.cwe),
-        provider,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setShieldResult({
-        ...data,
-        rules: Array.isArray(data?.rules) ? data.rules : [],
+    setShieldLoading(true);
+    setShieldMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/enable-cloud-shield`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_url: target,
+          cwe_ids: (auditResult?.findings || []).map((f) => f.cwe),
+          provider,
+          cloudflare_api_token: provider === "cloudflare" && cfApiToken.trim() ? cfApiToken.trim() : undefined,
+          cloudflare_zone_id: provider === "cloudflare" && cfZoneId.trim() ? cfZoneId.trim() : undefined,
+        }),
       });
-      setScanStatusMsg(`Cloud Shield (${provider.toUpperCase()}) activated for ${data.domain}.`);
-    } else {
-      const errData = await res.json().catch(() => ({}));
-      setScanStatusMsg(typeof errData?.detail === "string" ? errData.detail : "Could not activate Cloud Shield.");
+      if (res.ok) {
+        const data = await res.json();
+        setShieldResult({
+          ...data,
+          rules: Array.isArray(data?.rules) ? data.rules : [],
+        });
+        const liveMsg = data.remote_deployed
+          ? `1-Click Protection deployed LIVE to Cloudflare for ${data.domain}.`
+          : `Ready-to-apply ${provider.toUpperCase()} protection rules prepared for ${data.domain}.`;
+        setShieldMsg(liveMsg);
+        setScanStatusMsg(liveMsg);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        const msg = typeof errData?.detail === "string" ? errData.detail : "Could not activate Cloud Shield.";
+        setShieldMsg(msg);
+        setScanStatusMsg(msg);
+      }
+    } finally {
+      setShieldLoading(false);
+    }
+  }
+
+  async function deactivateCloudShield() {
+    const target = auditResult?.target_url || scanUrl;
+    setShieldLoading(true);
+    setShieldMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/disable-cloud-shield`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_url: target,
+          provider: wafProvider,
+          cloudflare_api_token: wafProvider === "cloudflare" && cfApiToken.trim() ? cfApiToken.trim() : undefined,
+          cloudflare_zone_id: wafProvider === "cloudflare" && cfZoneId.trim() ? cfZoneId.trim() : undefined,
+        }),
+      });
+      if (res.ok) {
+        setShieldResult(null);
+        setShieldMsg("Protection rules turned off cleanly.");
+      } else {
+        setShieldMsg("Could not turn off Cloud Shield.");
+      }
+    } finally {
+      setShieldLoading(false);
+    }
+  }
+
+  function openTeamFixForm() {
+    setTeamFormOpen(true);
+    setTeamError("");
+    if (teamChannel === "email" && !teamContact && user?.email) {
+      setTeamContact(user.email);
+    }
+  }
+
+  function handleTeamChannelChange(next: "whatsapp" | "email" | "call") {
+    setTeamChannel(next);
+    if (next === "email") {
+      if (!teamContact && user?.email) setTeamContact(user.email);
+    } else if (teamContact && user?.email && teamContact === user.email) {
+      setTeamContact("");
     }
   }
 
@@ -435,11 +563,19 @@ export default function DashboardWorkspace() {
       setTeamError("Run a scan first so we can attach your report to the team request.");
       return;
     }
-    const cleanContact = (teamContact || user?.email || "").trim();
+    const cleanContact = (teamContact || (teamChannel === "email" ? user?.email : "") || "").trim();
     if (cleanContact.length < 3) {
-      setTeamError("Enter your WhatsApp number, email, or phone so our team can reach you.");
+      setTeamError(
+        teamChannel === "whatsapp"
+          ? "Enter your WhatsApp number (e.g. +44 7700 900123) so our team can message you."
+          : teamChannel === "call"
+            ? "Enter your phone number so our team can call you."
+            : "Enter your work email so our team can reply.",
+      );
       return;
     }
+    const platformTag = `[Access Platform: ${PLATFORM_ACCESS_GUIDES[teamPlatform].label}]`;
+    const combinedNotes = teamNotes.trim() ? `${platformTag} ${teamNotes.trim()}` : platformTag;
     setTeamSubmitting(true);
     setTeamError("");
     try {
@@ -455,7 +591,7 @@ export default function DashboardWorkspace() {
           findings_count: auditResult.findings_count ?? 0,
           preferred_channel: teamChannel,
           contact_handle: cleanContact,
-          notes: teamNotes.trim() || undefined,
+          notes: combinedNotes,
           open_cwes: (auditResult.findings || []).map((f) => f.cwe).filter(Boolean),
         }),
       });
@@ -550,7 +686,12 @@ export default function DashboardWorkspace() {
       const res = await fetch(`${API_BASE}/api/v1/sast/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner: ghOwner.trim(), repo: ghRepo.trim(), branch: ghBranch.trim() || "main" }),
+        body: JSON.stringify({
+          owner: ghOwner.trim(),
+          repo: ghRepo.trim(),
+          branch: ghBranch.trim() || "main",
+          github_token: ghToken.trim() || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({ detail: "GitHub analysis error" }));
       setSastResult(data as Record<string, unknown>);
@@ -562,6 +703,7 @@ export default function DashboardWorkspace() {
   async function handleSimulatePr() {
     setPrLoading(true);
     setPrDecisionMsg("");
+    setPrCreateResult(null);
     try {
       const res = await fetch(`${API_BASE}/api/v1/github/simulate-pr-check`, {
         method: "POST",
@@ -569,13 +711,41 @@ export default function DashboardWorkspace() {
         body: JSON.stringify({
           repository: `${ghOwner}/${ghRepo}`,
           pr_number: 42,
-          file_name: "src/api/orders.js",
+          file_name: ghFilePath.trim() || "src/api/orders.js",
           code_snippet: prSnippet,
         }),
       });
       if (res.ok) setPrResult(await res.json());
     } finally {
       setPrLoading(false);
+    }
+  }
+
+  async function handleCreateAutoFixPr() {
+    setPrCreateLoading(true);
+    setPrDecisionMsg("");
+    try {
+      const repairedCode = String(
+        (prResult as { repaired_code?: string })?.repaired_code || prSnippet,
+      );
+      const cweId = String((prResult as { cwe_id?: string })?.cwe_id || "CWE-89");
+      const res = await fetch(`${API_BASE}/api/v1/github/create-remediation-pr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repository: `${ghOwner.trim()}/${ghRepo.trim()}`,
+          base_branch: ghBranch.trim() || "main",
+          file_path: ghFilePath.trim() || "src/api/orders.js",
+          repaired_code: repairedCode,
+          pr_number: 42,
+          cwe_id: cweId,
+          github_token: ghToken.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: "Could not open Pull Request" }));
+      setPrCreateResult(data as Record<string, unknown>);
+    } finally {
+      setPrCreateLoading(false);
     }
   }
 
@@ -790,6 +960,118 @@ export default function DashboardWorkspace() {
 
             {scanStatusMsg && <p className="gs-feedback gs-feedback-ok">{scanStatusMsg}</p>}
 
+            {/* Dual-Track Access & Fix Guide (Non-Tech + Developer) */}
+            <div className="gs-access-hub">
+              <div className="gs-access-head">
+                <div>
+                  <strong style={{ display: "block", fontSize: "15.5px", color: "var(--teal-deep)" }}>
+                    Easy Access &amp; Fix Hub — Everything Fixes Right From Here
+                  </strong>
+                  <span style={{ fontSize: "13px", color: "var(--ink-secondary)" }}>
+                    Pick your style below: no coding or main passwords needed for Business Owners; direct GitHub PRs for Developers.
+                  </span>
+                </div>
+                <div className="gs-access-switch" role="tablist" aria-label="Choose fix workflow">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={userTrack === "business"}
+                    className={`gs-access-tab${userTrack === "business" ? " gs-access-tab-active" : ""}`}
+                    onClick={() => setUserTrack("business")}
+                  >
+                    Business Owner (No Code)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={userTrack === "developer"}
+                    className={`gs-access-tab${userTrack === "developer" ? " gs-access-tab-active" : ""}`}
+                    onClick={() => setUserTrack("developer")}
+                  >
+                    Developer (GitHub &amp; Server)
+                  </button>
+                </div>
+              </div>
+
+              {userTrack === "business" ? (
+                <div className="gs-access-cards">
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-green">Step 1 · No Access Needed</span>
+                      <h3 style={{ marginTop: "8px" }}>Instant Website Check</h3>
+                      <p>Enter your website above and click Check Website to see every security gap in plain English.</p>
+                    </div>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
+                      Run Quick Check
+                    </button>
+                  </div>
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-green">Step 2 · 1-Click Protection</span>
+                      <h3 style={{ marginTop: "8px" }}>Protect Without Editing Code</h3>
+                      <p>Use Cloudflare token (or ready hosting rules) to block attacks safely from the edge.</p>
+                    </div>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
+                      Open 1-Click Shield
+                    </button>
+                  </div>
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-amber">Step 3 · Temporary Invite Only</span>
+                      <h3 style={{ marginTop: "8px" }}>Let GrayStrike Team Fix It</h3>
+                      <p>Never share your main password—invite security@graystrike.co.uk as a temporary Hostinger or Cloudflare collaborator.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-primary gs-btn-sm"
+                      onClick={() => {
+                        if (auditResult) {
+                          openTeamFixForm();
+                        } else {
+                          void runScan("public").then(() => setTeamFormOpen(true));
+                        }
+                      }}
+                    >
+                      Fix With GrayStrike Team
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="gs-access-cards">
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-green">Repo Access · Scoped Token</span>
+                      <h3 style={{ marginTop: "8px" }}>GitHub Auto-Fix Pull Request</h3>
+                      <p>Connect owner/repo with a scoped GitHub token—GrayStrike opens fixes on an isolated branch, never main.</p>
+                    </div>
+                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => setActiveTab("github")}>
+                      Open GitHub Auto-Fix
+                    </button>
+                  </div>
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-green">Instant Patch &amp; Diff</span>
+                      <h3 style={{ marginTop: "8px" }}>Fix Code Snippets Safely</h3>
+                      <p>Paste database queries or server routes to synthesize and check a clean patch before deploying.</p>
+                    </div>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("cegis")}>
+                      Open Code Safety Check
+                    </button>
+                  </div>
+                  <div className="gs-access-card">
+                    <div>
+                      <span className="gs-pill gs-pill-green">Nginx / Express / DNS</span>
+                      <h3 style={{ marginTop: "8px" }}>Copy Production Snippets</h3>
+                      <p>Every scan finding includes exact headers and DNS TXT fixes you can copy and deploy in 60 seconds.</p>
+                    </div>
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
+                      View Server Rules
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {challenge && (
               <div style={{ display: "grid", gap: "10px" }}>
                 <div className="gs-finding-item" style={{ background: "var(--amber-soft)" }}>
@@ -927,10 +1209,7 @@ export default function DashboardWorkspace() {
                     <button
                       type="button"
                       className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      onClick={() => {
-                        setTeamFormOpen((v) => !v);
-                        if (!teamContact && user?.email) setTeamContact(user.email);
-                      }}
+                      onClick={() => openTeamFixForm()}
                     >
                       Fix With GrayStrike Team
                     </button>
@@ -962,10 +1241,7 @@ export default function DashboardWorkspace() {
                       <button
                         type="button"
                         className="gs-btn gs-btn-primary gs-btn-sm"
-                        onClick={() => {
-                          setTeamFormOpen(true);
-                          if (!teamContact && user?.email) setTeamContact(user.email);
-                        }}
+                        onClick={() => openTeamFixForm()}
                       >
                         Connect With Team
                       </button>
@@ -986,10 +1262,24 @@ export default function DashboardWorkspace() {
                     </p>
                     <div className="gs-console-grid" style={{ marginTop: "8px" }}>
                       <label className="gs-field">
+                        <span>Where is your website hosted?</span>
+                        <select
+                          value={teamPlatform}
+                          onChange={(e) => setTeamPlatform(e.target.value as HostingPlatform)}
+                          style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                        >
+                          <option value="cloudflare">Cloudflare</option>
+                          <option value="hostinger">Hostinger / cPanel</option>
+                          <option value="wordpress">WordPress Site</option>
+                          <option value="github">GitHub Repository</option>
+                          <option value="unknown">Not Sure (Guide Me)</option>
+                        </select>
+                      </label>
+                      <label className="gs-field">
                         <span>Preferred Reply Channel</span>
                         <select
                           value={teamChannel}
-                          onChange={(e) => setTeamChannel(e.target.value as "whatsapp" | "email" | "call")}
+                          onChange={(e) => handleTeamChannelChange(e.target.value as "whatsapp" | "email" | "call")}
                           style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
                         >
                           <option value="whatsapp">WhatsApp</option>
@@ -1000,13 +1290,32 @@ export default function DashboardWorkspace() {
                       <label className="gs-field">
                         <span>Your {teamChannel === "whatsapp" ? "WhatsApp Number" : teamChannel === "call" ? "Phone Number" : "Email Address"}</span>
                         <input
-                          type="text"
+                          type={teamChannel === "email" ? "email" : "text"}
                           required
                           value={teamContact}
                           onChange={(e) => setTeamContact(e.target.value)}
-                          placeholder={teamChannel === "whatsapp" ? "+44 7700 900123" : "you@company.co.uk"}
+                          placeholder={teamChannel === "whatsapp" || teamChannel === "call" ? "+44 7700 900123" : "you@company.co.uk"}
                         />
                       </label>
+                    </div>
+                    <div
+                      style={{
+                        marginTop: "10px",
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        background: "var(--bg-mint-soft)",
+                        border: "1px solid #b5ecd0",
+                        fontSize: "13px",
+                        color: "var(--teal-deep)",
+                      }}
+                    >
+                      <strong>
+                        <Lock size={13} style={{ display: "inline", verticalAlign: "-2px", marginRight: "5px" }} aria-hidden="true" />
+                        Simple Safe Access ({PLATFORM_ACCESS_GUIDES[teamPlatform].label}): {PLATFORM_ACCESS_GUIDES[teamPlatform].headline}
+                      </strong>
+                      <div style={{ marginTop: "3px", color: "var(--ink-secondary)" }}>
+                        {PLATFORM_ACCESS_GUIDES[teamPlatform].step}
+                      </div>
                     </div>
                     <label className="gs-field" style={{ marginTop: "8px" }}>
                       <span>Optional Note (e.g. Hostinger, Cloudflare, urgent deadline)</span>
@@ -1046,6 +1355,14 @@ export default function DashboardWorkspace() {
                       </button>
                       <a
                         className="gs-btn gs-btn-primary gs-btn-sm"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={`https://wa.me/?text=${encodeURIComponent(teamTicketResult.handoff_summary)}`}
+                      >
+                        Share on WhatsApp <ExternalLink size={13} aria-hidden="true" />
+                      </a>
+                      <a
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
                         href={`mailto:${process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "security@graystrike.co.uk"}?subject=${encodeURIComponent(`GrayStrike Team Fix Request: ${teamTicketResult.target_domain} (${teamTicketResult.request_id})`)}&body=${encodeURIComponent(teamTicketResult.handoff_summary)}`}
                       >
                         Open Email Draft
@@ -1085,6 +1402,9 @@ export default function DashboardWorkspace() {
                         </div>
                         <h3>{f.business_summary?.plain_title || f.title}</h3>
                         <p>{f.business_summary?.business_impact || f.location}</p>
+                        <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--ink-muted)" }}>
+                          <strong>Where to apply:</strong> {getFixPlacementHint(f.cwe, f.business_summary?.copy_fix || "")}
+                        </p>
                         {f.evidence?.observed_header && (
                           <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--teal-deep)" }}>
                             <strong>What we found:</strong> <code>{f.evidence.observed_header}</code>
@@ -1120,7 +1440,28 @@ export default function DashboardWorkspace() {
           <div style={{ display: "grid", gap: "18px" }}>
             <section className="gs-dash-panel">
               <h2>1-Click Website Shield (Block Attacks Without Code Changes)</h2>
-              <div className="gs-action-row">
+              <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
+                Protect your live domain from the cloud edge without editing source code. Paste Cloudflare keys to deploy live, or leave blank to generate ready-to-paste rules.
+              </p>
+              <div className="gs-console-grid">
+                <label className="gs-field">
+                  <span>Website URL or Domain</span>
+                  <input type="text" value={scanUrl} onChange={(e) => setScanUrl(e.target.value)} placeholder="https://yourdomain.co.uk" />
+                </label>
+                {wafProvider === "cloudflare" && (
+                  <>
+                    <label className="gs-field">
+                      <span>Cloudflare Zone ID (Optional for 1-Click Live Deploy)</span>
+                      <input type="text" value={cfZoneId} onChange={(e) => setCfZoneId(e.target.value)} placeholder="e.g. 9f8a7b6c5d4e..." />
+                    </label>
+                    <label className="gs-field">
+                      <span>Scoped Cloudflare Token (Optional — Never Saved)</span>
+                      <input type="password" value={cfApiToken} onChange={(e) => setCfApiToken(e.target.value)} placeholder="Zone WAF Edit token" />
+                    </label>
+                  </>
+                )}
+              </div>
+              <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className={`gs-btn gs-btn-sm ${wafProvider === "cloudflare" ? "gs-btn-primary" : "gs-btn-light-outline"}`}
@@ -1135,14 +1476,45 @@ export default function DashboardWorkspace() {
                 >
                   Server Rules (Nginx)
                 </button>
-                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield(wafProvider)}>
-                  Create &amp; Turn On {wafProvider === "cloudflare" ? "Cloudflare" : "Nginx"} Shield
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={shieldLoading} onClick={() => activateCloudShield(wafProvider)}>
+                  {shieldLoading ? "Applying..." : `Create & Turn On ${wafProvider === "cloudflare" ? "Cloudflare" : "Nginx"} Shield`}
                 </button>
+                {shieldResult && (
+                  <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={shieldLoading} onClick={deactivateCloudShield}>
+                    Turn Off Shield
+                  </button>
+                )}
               </div>
+              {shieldMsg && <p className="gs-feedback gs-feedback-ok">{shieldMsg}</p>}
               {shieldResult && (
-                <pre className="gs-code-snippet">
-                  {(shieldResult.rules || []).map((r) => `${r.rule_name}\n${r.rule_snippet}`).join("\n\n")}
-                </pre>
+                <div className="gs-finding-item">
+                  <div className="gs-finding-head">
+                    <span className={`gs-pill ${shieldResult.remote_deployed ? "gs-pill-green" : "gs-pill-amber"}`}>
+                      {shieldResult.remote_deployed
+                        ? "Live on Cloudflare WAF"
+                        : shieldResult.remote_error
+                          ? "Cloudflare Key Fallback — Copy Rules Below"
+                          : "Ready to Paste Rules"}
+                    </span>
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      onClick={() =>
+                        copySnippet(
+                          "shield-rules",
+                          (shieldResult.rules || []).map((r) => `# ${r.rule_name}\n${r.rule_snippet}`).join("\n\n"),
+                        )
+                      }
+                    >
+                      {copiedId === "shield-rules" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                      {copiedId === "shield-rules" ? "Copied All Rules" : "Copy All Rules"}
+                    </button>
+                  </div>
+                  {shieldResult.deployment_note && <p>{shieldResult.deployment_note}</p>}
+                  <pre className="gs-code-snippet" style={{ marginTop: "8px" }}>
+                    {(shieldResult.rules || []).map((r) => `${r.rule_name}\n${r.rule_snippet}`).join("\n\n")}
+                  </pre>
+                </div>
               )}
             </section>
 
@@ -1232,6 +1604,9 @@ export default function DashboardWorkspace() {
           <div style={{ display: "grid", gap: "18px" }}>
             <form className="gs-dash-panel" onSubmit={handleRunGithubSast}>
               <h2>Scan Your GitHub Code Repository</h2>
+              <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
+                Public repos scan immediately. For private repos or auto-fix Pull Requests, enter a temporary scoped GitHub token (used once, never saved).
+              </p>
               <div className="gs-console-grid">
                 <label className="gs-field">
                   <span>GitHub Account / Org</span>
@@ -1245,6 +1620,15 @@ export default function DashboardWorkspace() {
                   <span>Branch</span>
                   <input type="text" value={ghBranch} onChange={(e) => setGhBranch(e.target.value)} />
                 </label>
+                <label className="gs-field">
+                  <span>Scoped GitHub Token (Optional — Never Saved)</span>
+                  <input
+                    type="password"
+                    value={ghToken}
+                    onChange={(e) => setGhToken(e.target.value)}
+                    placeholder="ghp_... (for private repo / PR creation)"
+                  />
+                </label>
               </div>
               <div>
                 <button type="submit" className="gs-btn gs-btn-primary" disabled={sastLoading}>
@@ -1255,14 +1639,21 @@ export default function DashboardWorkspace() {
             </form>
 
             <div className="gs-dash-panel">
-              <h2>Check New Code Updates Before Going Live</h2>
+              <h2>Check New Code Updates &amp; Open Auto-Fix PR</h2>
+              <label className="gs-field">
+                <span>Target File Path in Repository</span>
+                <input type="text" value={ghFilePath} onChange={(e) => setGhFilePath(e.target.value)} placeholder="src/api/orders.js" />
+              </label>
               <label className="gs-field">
                 <span>Proposed Code Change</span>
                 <textarea value={prSnippet} onChange={(e) => setPrSnippet(e.target.value)} />
               </label>
-              <div className="gs-action-row">
+              <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                 <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={prLoading} onClick={handleSimulatePr}>
                   {prLoading ? "Checking Update..." : "Check Code Update"}
+                </button>
+                <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={prCreateLoading} onClick={handleCreateAutoFixPr}>
+                  {prCreateLoading ? "Opening PR..." : "Open Isolated Auto-Fix PR"}
                 </button>
                 <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handlePrDecision("approve")}>
                   Approve Update
@@ -1272,6 +1663,31 @@ export default function DashboardWorkspace() {
                 </button>
               </div>
               {prDecisionMsg && <p className="gs-feedback gs-feedback-ok">{prDecisionMsg}</p>}
+              {prCreateResult && (
+                <div className="gs-finding-item">
+                  <div className="gs-finding-head">
+                    <span className={`gs-pill ${prCreateResult.status === "PR_OPENED" ? "gs-pill-green" : "gs-pill-amber"}`}>
+                      {String(prCreateResult.status || "STATUS")}
+                    </span>
+                    {Boolean(prCreateResult.remediation_branch) && (
+                      <span className="gs-pill gs-pill-green">Branch: {String(prCreateResult.remediation_branch)}</span>
+                    )}
+                  </div>
+                  <p>
+                    {String(
+                      prCreateResult.message ||
+                        (prCreateResult.status === "PR_OPENED"
+                          ? "Pull Request opened on an isolated branch—review and merge whenever ready."
+                          : "Pull Request workflow checked safely."),
+                    )}
+                  </p>
+                  {Boolean(prCreateResult.pr_url) && (
+                    <a className="gs-text-link" target="_blank" rel="noopener noreferrer" href={String(prCreateResult.pr_url)}>
+                      Open Pull Request on GitHub <ExternalLink size={14} style={{ display: "inline", verticalAlign: "-2px" }} aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
               {prResult && <pre className="gs-code-snippet">{JSON.stringify(prResult, null, 2)}</pre>}
             </div>
           </div>
