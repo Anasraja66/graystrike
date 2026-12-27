@@ -38,7 +38,12 @@ def send_security_notification(
     port = int(os.getenv("SMTP_PORT", "587") or 587)
     user = os.getenv("SMTP_USER", "").strip()
     password = os.getenv("SMTP_PASSWORD", "").strip()
-    if not (host and user and password) or "your_" in user:
+    if (
+        not (host and user and password)
+        or "your_" in user.lower()
+        or "your_" in password.lower()
+        or "change" in password.lower()
+    ):
         return {
             "sent": False,
             "reason": "SMTP credentials are not configured cleanly.",
@@ -51,10 +56,17 @@ def send_security_notification(
     msg.set_content(body)
 
     try:
-        with smtplib.SMTP(host, port, timeout=4.0) as smtp:
-            smtp.starttls()
-            smtp.login(user, password)
-            smtp.send_message(msg)
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=6.0) as smtp:
+                smtp.login(user, password)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=6.0) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(user, password)
+                smtp.send_message(msg)
         return {"sent": True, "recipient": clean_recipient}
     except Exception as exc:
         logger.warning("SMTP notification failed for %s: %s", clean_recipient, exc)
