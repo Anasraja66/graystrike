@@ -146,6 +146,25 @@ type AuditResult = {
       anon_status: number;
       cache_safe: boolean;
     }>;
+    deep_inventory?: {
+      pages_crawled?: number;
+      forms_checked?: number;
+      js_bundles_scanned?: number;
+      source_maps_exposed?: number;
+      secrets_in_js?: number;
+      api_routes_mapped?: number;
+      scan_duration_ms?: number;
+    } | null;
+  };
+  discovered_endpoints?: string[];
+  attack_graph?: {
+    total_paths?: number;
+    critical_choke_point?: {
+      title?: string;
+      affected_asset?: string;
+      paths_broken_count?: number;
+    } | null;
+    blast_radius_summary?: string;
   };
   domain_verification?: { verified?: boolean; method?: string };
   findings: AuditFinding[];
@@ -1485,6 +1504,41 @@ export default function DashboardWorkspace() {
                     </button>
                   </div>
                 </div>
+
+                {/* Priority Choke-Point Fix & Deep App Crawl Summary */}
+                {auditResult.attack_graph?.critical_choke_point && (
+                  <div className="gs-finding-item" style={{ background: "var(--amber-soft)", borderColor: "#f59e0b" }}>
+                    <div className="gs-finding-head">
+                      <h3>Priority Fix First — Stops Maximum Attack Risk</h3>
+                      <span className="gs-pill gs-pill-amber">
+                        Blocks {auditResult.attack_graph.critical_choke_point.paths_broken_count || 1} Entry Path(s)
+                      </span>
+                    </div>
+                    <p>
+                      Fix <strong>{auditResult.attack_graph.critical_choke_point.title}</strong> first—resolving this single weakness breaks reachable paths to customer data or internal portals.
+                    </p>
+                  </div>
+                )}
+
+                {auditResult.http_telemetry?.deep_inventory && (
+                  <div className="gs-finding-item">
+                    <div className="gs-finding-head">
+                      <h3>Full Web App Inspection Coverage</h3>
+                      <span className="gs-pill gs-pill-green">Deep Scan Complete</span>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
+                      <span className="gs-pill gs-pill-green">Pages Crawled: {auditResult.http_telemetry.deep_inventory.pages_crawled ?? 0}</span>
+                      <span className="gs-pill gs-pill-green">JS Bundles Scanned: {auditResult.http_telemetry.deep_inventory.js_bundles_scanned ?? 0}</span>
+                      <span className="gs-pill gs-pill-green">APIs Mapped: {auditResult.http_telemetry.deep_inventory.api_routes_mapped ?? 0}</span>
+                      <span className="gs-pill gs-pill-green">Forms Checked: {auditResult.http_telemetry.deep_inventory.forms_checked ?? 0}</span>
+                    </div>
+                    {(auditResult.discovered_endpoints || []).length > 0 && (
+                      <p style={{ marginTop: "8px", fontSize: "12.5px", color: "var(--ink-muted)", wordBreak: "break-word" }}>
+                        <strong>Sample Mapped Routes:</strong> {(auditResult.discovered_endpoints || []).slice(0, 8).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* 2-Option Remediation Choice Guide (Self-Serve vs GrayStrike Team) */}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>

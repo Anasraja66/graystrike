@@ -992,3 +992,96 @@ def test_continuous_monitoring_api_alerts_and_tenant_isolation():
         deleted = client.delete(f"/api/v1/audit/monitors/{mon_id}", headers={"Authorization": f"Bearer {tok_a}"})
         assert deleted.status_code == 200
         assert deleted.json()["status"] == "DELETED"
+
+
+def test_deep_web_inspector_js_secrets_openapi_graphql_and_attack_graph_choke_point():
+    domain_verification_service.reset()
+    audit_telemetry_store.reset()
+    service = UnifiedAuditService()
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    _verify_domain_via_mock_txt("https://deep-app.example.co.uk")
+
+    fake_openai_key = "sk-proj1234567890abcdefghij1234567890"
+
+    def fake_get(url, headers=None, **kwargs):
+        resp = MagicMock(spec=httpx.Response)
+        resp.is_redirect = False
+        resp.headers = httpx.Headers({"Content-Type": "text/html"})
+        resp.status_code = 200
+        if url.endswith("/assets/app.js"):
+            resp.headers = httpx.Headers({"Content-Type": "application/javascript"})
+            resp.text = f'const cfg={{key:"{fake_openai_key}"}}; fetch("/api/v2/admin-users");\n//# sourceMappingURL=/assets/app.js.map'
+        elif url.endswith("/assets/app.js.map"):
+            resp.headers = httpx.Headers({"Content-Type": "application/json"})
+            resp.text = '{"version":3,"sources":["src/app.tsx"],"mappings":"AAAA"}'
+        elif url.endswith("/openapi.json"):
+            resp.headers = httpx.Headers({"Content-Type": "application/json"})
+            resp.text = '{"openapi":"3.0.0","paths":{"/api/v2/orders":{}}}'
+        elif url.endswith("/contact"):
+            resp.text = '<html><body><form method="POST" action="/submit"><input name="email"/></form></body></html>'
+        elif "gsprobe9x7z" in url:
+            resp.text = "<html><body>Search: gsprobe9x7z<gs></body></html>"
+        elif "untrusted-audit-probe.example" in url:
+            resp.is_redirect = True
+            resp.status_code = 302
+            resp.headers = httpx.Headers({"Location": "https://untrusted-audit-probe.example/ok"})
+            resp.text = ""
+        elif url.endswith("/robots.txt") or url.endswith("/sitemap.xml") or url.endswith("/swagger.json") or url.endswith("/wp-json/wp/v2/users") or url.endswith("/.env") or url.endswith("/.git/HEAD"):
+            resp.status_code = 404
+            resp.text = ""
+        else:
+            resp.text = (
+                '<html><head><script src="/assets/app.js"></script></head>'
+                '<body><a href="/contact">Contact</a>'
+                '<a href="/search?q=hello&next=/home">Search</a>'
+                '<a href="/go?redirect=/dash">Go</a></body></html>'
+            )
+        resp.content = resp.text.encode("utf-8")
+        return resp
+
+    def fake_post(url, **kwargs):
+        resp = MagicMock(spec=httpx.Response)
+        resp.is_redirect = False
+        if url.endswith("/graphql"):
+            resp.status_code = 200
+            resp.text = '{"data":{"__schema":{"types":[{"name":"Query"}]}}}'
+        else:
+            resp.status_code = 404
+            resp.text = ""
+        resp.content = resp.text.encode("utf-8")
+        return resp
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.dns.resolver.resolve", side_effect=Exception("skip")):
+            with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client:
+                mock_inst = mock_client.return_value.__enter__.return_value
+                mock_inst.get.side_effect = fake_get
+                mock_inst.post.side_effect = fake_post
+                res = service.run_url_security_audit(
+                    AuditRequest(
+                        target_url="https://deep-app.example.co.uk",
+                        scan_mode="live",
+                        user_role="owner",
+                    )
+                )
+
+    cwes = {f["cwe"] for f in res["findings"]}
+    assert "CWE-798" in cwes  # JS bundle OpenAI secret found
+    assert "CWE-540" in cwes  # .js.map source map exposed
+    assert "CWE-352" in cwes  # POST form missing CSRF token on crawled /contact page
+    assert "CWE-79" in cwes   # Unescaped reflected canary
+    assert "CWE-601" in cwes  # Open redirect on ?redirect=
+    assert fake_openai_key not in str(res)  # Secret must stay masked!
+
+    inv = res["http_telemetry"]["deep_inventory"]
+    assert inv["pages_crawled"] >= 2
+    assert inv["js_bundles_scanned"] >= 1
+    assert inv["api_routes_mapped"] >= 2
+    assert any("/api/v2/admin-users" in ep for ep in res["discovered_endpoints"])
+    assert any("/api/v2/orders" in ep for ep in res["discovered_endpoints"])
+
+    # Live Attack Graph + Minimum Choke Point wired
+    ag = res["attack_graph"]
+    assert ag["total_paths"] >= 1
+    assert ag["critical_choke_point"] is not None
+    assert ag["critical_choke_point"]["paths_broken_count"] >= 1

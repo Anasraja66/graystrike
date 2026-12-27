@@ -32,6 +32,7 @@ from backend.app.services.regression_test_synthesizer import RegressionTestSynth
 from backend.app.services.audit_telemetry_store import audit_telemetry_store
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
+from backend.app.services.formal_attack_graph import FormalAttackPathEngine
 
 
 class AuditRequest(BaseModel):
@@ -240,6 +241,7 @@ class UnifiedAuditService:
                 "final_url": live_scan["final_url"],
                 "authenticated_scan": live_scan.get("authenticated_scan", False),
                 "protected_routes_checked": live_scan.get("protected_routes_checked", []),
+                "deep_inventory": live_scan.get("deep_inventory"),
                 "resolved_ips": live_scan["resolved_ips"],
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
@@ -421,6 +423,7 @@ class UnifiedAuditService:
         }
 
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
+        attack_graph = FormalAttackPathEngine.generate_attack_graph(remediation_results)
         comparison = (
             audit_telemetry_store.compute_before_after_comparison(
                 target_domain=domain,
@@ -456,6 +459,12 @@ class UnifiedAuditService:
             "p2p_byzantine_consensus": quorum_status,
             "agent_audit_log": agent_audit_log,
             "safety_bounds_guarantee": safety_bounds,
+            "attack_graph": {
+                "total_paths": (attack_graph.get("summary") or {}).get("total_paths", 0),
+                "critical_choke_point": attack_graph.get("critical_choke_point"),
+                "blast_radius_summary": (attack_graph.get("summary") or {}).get("blast_radius_summary"),
+                "paths": attack_graph.get("paths", [])[:5],
+            },
             "compliance_readiness": {
                 "eu_nis2": "SUPPORTS_ARTICLE_21_WORKFLOW" if ok_f else "MANUAL_REMEDIATION_REQUIRED",
                 "iso_42001": "AI_GOVERNANCE_EVIDENCE_LOGGED" if ok_f else "PARTIAL_EVIDENCE_LOGGED",
@@ -562,6 +571,31 @@ class UnifiedAuditService:
                 "Logged-in pages allow shared browser caching",
                 "Private account content may remain stored in browser or proxy caches after sign-out.",
                 "res.setHeader('Cache-Control', 'no-store, private');",
+            ),
+            "CWE-798": (
+                "Secret or API key found in public website JavaScript",
+                "Anyone visiting your website can inspect the browser code and misuse the exposed key.",
+                "// Move secret keys to server .env variables and rotate the exposed key immediately",
+            ),
+            "CWE-540": (
+                "Original frontend source code map (.js.map) is public",
+                "Visitors can reconstruct your unminified frontend files and internal route hints.",
+                "location ~* \\.map$ { deny all; return 404; }  // Or disable productionBrowserSourceMaps",
+            ),
+            "CWE-352": (
+                "Web form missing cross-site submission protection token",
+                "External websites could trick signed-in users into submitting forms without realizing it.",
+                "<input type=\"hidden\" name=\"csrf_token\" value=\"{{ csrfToken }}\" />",
+            ),
+            "CWE-601": (
+                "Login or redirect link sends visitors to untrusted external sites",
+                "Attackers can abuse your domain trust in phishing links by chaining external redirects.",
+                "if (!targetPath.startsWith('/')) return res.redirect('/'); // Allow relative paths only",
+            ),
+            "CWE-79": (
+                "Page displays search or link input without text escaping",
+                "Malicious link text could trigger unwanted scripts inside a visitor's browser.",
+                "// Render dynamic query text safely as plain text rather than raw HTML",
             ),
         }
         plain_title, business_impact, copy_fix = mapping.get(

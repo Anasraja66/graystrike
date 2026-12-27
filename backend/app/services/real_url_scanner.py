@@ -15,6 +15,7 @@ import urllib.parse
 import dns.resolver
 import httpx
 
+from backend.app.services.deep_web_inspector import DeepWebInspector
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError, SSRFValidationResult
 
 
@@ -175,6 +176,7 @@ class RealURLScanner:
         bounded_html_body = ""
         auth_route_findings: List[Dict[str, Any]] = []
         protected_routes_checked: List[Dict[str, Any]] = []
+        deep_result: Dict[str, Any] = {"findings": [], "discovered_endpoints": [], "deep_inventory": None}
 
         base_headers = {
             "User-Agent": "GrayStrike-Security-Auditor/1.0 (+non-destructive-passive-audit)",
@@ -218,25 +220,16 @@ class RealURLScanner:
             except Exception:
                 cors_probe_headers = {k.lower(): v for k, v in response.headers.items()}
 
-            # Passive sensitive artifact checks (/.env and /.git/HEAD) strictly when verified deep scan is authorized
-            exposed_artifacts: List[Dict[str, Any]] = []
+            # Deep crawler, live JS bundle + source map secret miner, API schema/GraphQL discovery & canary checks
             if include_sensitive_probes:
-                origin_root = f"{urllib.parse.urlparse(current_url).scheme}://{urllib.parse.urlparse(current_url).netloc}"
-                for probe_path, artifact_kind in (("/.env", "ENV_FILE"), ("/.git/HEAD", "GIT_HEAD")):
-                    try:
-                        probe_url = f"{origin_root}{probe_path}"
-                        SSRFGuard.validate_url(probe_url, resolve_dns=False)
-                        probe_resp = client.get(probe_url, headers=base_headers)
-                        if probe_resp.status_code == 200:
-                            body_preview = SSRFGuard.extract_bounded_text(probe_resp, max_bytes=65_536).strip()
-                            if artifact_kind == "ENV_FILE" and "<html" not in body_preview.lower() and re.search(
-                                r"^[A-Z0-9_]{3,}=[^\r\n]+", body_preview, re.MULTILINE
-                            ):
-                                exposed_artifacts.append({"path": probe_path, "cwe": "CWE-200", "evidence": "200 OK with dotenv KEY=VALUE entries"})
-                            elif artifact_kind == "GIT_HEAD" and body_preview.startswith("ref: refs/"):
-                                exposed_artifacts.append({"path": probe_path, "cwe": "CWE-538", "evidence": "200 OK exposing 'ref: refs/' git HEAD metadata"})
-                    except Exception:
-                        break
+                deep_result = DeepWebInspector().inspect(
+                    client=client,
+                    root_url=current_url,
+                    initial_host=initial_host,
+                    initial_html=bounded_html_body,
+                    base_headers=base_headers,
+                    safe_auth=safe_auth,
+                )
 
                 if safe_auth:
                     auth_route_findings, protected_routes_checked = self._inspect_protected_paths(
@@ -253,11 +246,12 @@ class RealURLScanner:
         final_parsed = urllib.parse.urlparse(current_url)
         is_https = final_parsed.scheme == "https"
 
-        discovered_endpoints = (
+        base_endpoints = (
             self._extract_passive_endpoints(current_url, bounded_html_body)
             if include_sensitive_probes
             else []
         )
+        discovered_endpoints = list(dict.fromkeys([*base_endpoints, *deep_result.get("discovered_endpoints", [])]))[:60]
         findings = self._analyze_http_posture(
             current_url=current_url,
             is_https=is_https,
@@ -265,9 +259,10 @@ class RealURLScanner:
             resp_headers=resp_headers,
             raw_set_cookies=response.headers.get_list("set-cookie"),
             cors_headers=auth_cors_headers or cors_probe_headers,
-            exposed_artifacts=exposed_artifacts,
+            exposed_artifacts=[],
             authenticated_cors=bool(auth_cors_headers),
         )
+        findings.extend(deep_result.get("findings", []))
         findings.extend(auth_route_findings)
         email_finding = self._check_email_spoofing_posture(initial_host)
         if email_finding:
@@ -290,6 +285,7 @@ class RealURLScanner:
             "scan_mode": "LIVE_HTTP_EASM_INSPECTION" if include_sensitive_probes else "PUBLIC_QUICK_HEALTH_CHECK",
             "authenticated_scan": bool(safe_auth),
             "protected_routes_checked": protected_routes_checked,
+            "deep_inventory": deep_result.get("deep_inventory"),
             "validated_target": validation.normalized_url,
             "final_url": current_url,
             "resolved_ips": validation.resolved_ips,

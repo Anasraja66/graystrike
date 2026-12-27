@@ -383,14 +383,20 @@ class FormalAttackPathEngine:
                 severity="critical"
             ))
 
-        # 3. Ground Graph in Verified Findings
+        # 3. Ground Graph in Verified Findings (supports dict findings or Finding objects)
+        def _field(obj: Any, name: str, default: Any = "") -> Any:
+            if isinstance(obj, dict):
+                return obj.get(name, default)
+            return getattr(obj, name, default)
+
         finding_node_map: Dict[str, str] = {}
         for f in findings:
-            fid = str(getattr(f, "id", uuid.uuid4()))
-            cat = str(getattr(f, "category", "")).lower()
-            title = str(getattr(f, "title", ""))
-            asset = str(getattr(f, "affected_asset", ""))
-            sev = getattr(f, "severity", "medium")
+            fid = str(_field(f, "id", "") or uuid.uuid4().hex[:12])
+            cat = str(_field(f, "category", "") or _field(f, "cwe", "")).lower()
+            cwe_val = str(_field(f, "cwe_id", "") or _field(f, "cwe", "")).lower()
+            title = str(_field(f, "title", "Security Finding"))
+            asset = str(_field(f, "affected_asset", "") or _field(f, "location", ""))
+            sev = _field(f, "severity", "medium")
             sev_str = sev.value if hasattr(sev, "value") else str(sev)
 
             # Node creation for finding
@@ -445,20 +451,81 @@ class FormalAttackPathEngine:
                     constraint_formula="AnonKeyValid == True"
                 ))
 
-            elif "secret" in title.lower() or "cwe-798" in str(getattr(f, "cwe_id", "")).lower():
-                # Secret leak in JS bundle gives credentials
+            elif "secret" in title.lower() or "cwe-798" in cwe_val or ".env" in title.lower() or ".git" in title.lower():
+                # Secret leak or exposed dotenv/git artifact reaches Customer DB & Admin Portal
                 cred_id = f"cred_{fid[:8]}"
-                graph.add_node(EvidenceNode(id=cred_id, node_type=GraphNodeType.CREDENTIAL, label=title, finding_id=fid))
+                graph.add_node(EvidenceNode(id=cred_id, node_type=GraphNodeType.CREDENTIAL, label=title, finding_id=fid, severity=sev_str))
 
                 graph.add_edge(EvidenceEdge(
                     id=f"edge_leak_{fid[:8]}",
                     source_id=initial_attacker_id,
                     target_id=cred_id,
                     edge_type=GraphEdgeType.EXPOSES,
-                    technique="Extracts cryptographic key from public JS bundle",
+                    technique="Extracts cryptographic key or server secret from public bundle/file",
                     preconditions=["InternetAccessible"],
                     postconditions=["HasHardcodedCredential"],
                     constraint_formula="SecretInClientBundle == True"
+                ))
+                target_cj = "cj_llm_api_balance" if "openai" in title.lower() or "llm" in title.lower() else "cj_customer_database"
+                graph.add_edge(EvidenceEdge(
+                    id=f"edge_cred_use_{fid[:8]}",
+                    source_id=cred_id,
+                    target_id=target_cj,
+                    edge_type=GraphEdgeType.CAN_READ,
+                    technique="Uses leaked credential to access upstream backend data or API quota",
+                    preconditions=["HasHardcodedCredential"],
+                    postconditions=[f"Compromised({target_cj})"],
+                    constraint_formula="CredentialNotRotated == True"
+                ))
+
+            elif "cors" in title.lower() or "cwe-942" in cwe_val or "reflected input" in title.lower() or "cwe-79" in cwe_val or "csp" in title.lower() or "cwe-693" in cwe_val:
+                # Client-origin / XSS / CORS issue enables session hijacking into customer data
+                ep_id = f"ep_web_{fid[:8]}"
+                graph.add_node(EvidenceNode(id=ep_id, node_type=GraphNodeType.ENDPOINT, label=f"Browser Origin Risk: {asset}", finding_id=fid, severity=sev_str))
+                graph.add_edge(EvidenceEdge(
+                    id=f"edge_web_{fid[:8]}",
+                    source_id=initial_attacker_id,
+                    target_id=ep_id,
+                    edge_type=GraphEdgeType.CALLS,
+                    technique="Executes cross-origin read or untrusted browser script in user session",
+                    preconditions=["InternetAccessible"],
+                    postconditions=["SessionTokenReadable"],
+                    constraint_formula="StrictOriginOrCSP == False"
+                ))
+                graph.add_edge(EvidenceEdge(
+                    id=f"edge_web_data_{fid[:8]}",
+                    source_id=ep_id,
+                    target_id="cj_customer_database",
+                    edge_type=GraphEdgeType.CAN_READ,
+                    technique="Reads authenticated customer records via hijacked browser session",
+                    preconditions=["SessionTokenReadable"],
+                    postconditions=["Compromised(CustomerDatabase)"],
+                    constraint_formula="UserSessionActive == True"
+                ))
+
+            elif "without login" in title.lower() or "cwe-862" in cwe_val or "cwe-306" in cwe_val:
+                # Protected route reachable without authentication reaches Admin / Customer Database
+                ep_id = f"ep_auth_{fid[:8]}"
+                graph.add_node(EvidenceNode(id=ep_id, node_type=GraphNodeType.ENDPOINT, label=f"Unprotected Route: {asset}", finding_id=fid, severity=sev_str))
+                graph.add_edge(EvidenceEdge(
+                    id=f"edge_auth_{fid[:8]}",
+                    source_id=initial_attacker_id,
+                    target_id=ep_id,
+                    edge_type=GraphEdgeType.CALLS,
+                    technique="Calls internal route directly without session or token",
+                    preconditions=["InternetAccessible"],
+                    postconditions=["BypassedAuthGate"],
+                    constraint_formula="ServerAuthEnforced == False"
+                ))
+                graph.add_edge(EvidenceEdge(
+                    id=f"edge_auth_adm_{fid[:8]}",
+                    source_id=ep_id,
+                    target_id="cj_admin_portal",
+                    edge_type=GraphEdgeType.CAN_WRITE,
+                    technique="Reads or modifies internal dashboard operations directly",
+                    preconditions=["BypassedAuthGate"],
+                    postconditions=["Compromised(AdminPortal)"],
+                    constraint_formula="RoleCheckMissing == True"
                 ))
 
             elif "llm" in title.lower() or "chat" in asset.lower():
@@ -587,15 +654,25 @@ class FormalAttackPathEngine:
         critical_choke_point = None
         if choke_point_frequencies:
             top_choke_id = max(choke_point_frequencies, key=choke_point_frequencies.get)
-            matching_finding = next((f for f in findings if str(getattr(f, "id", "")) == top_choke_id), None)
-            if matching_finding:
-                critical_choke_point = {
-                    "finding_id": top_choke_id,
-                    "title": getattr(matching_finding, "title", "Primary Vulnerability"),
-                    "affected_asset": getattr(matching_finding, "affected_asset", ""),
-                    "paths_broken_count": choke_point_frequencies[top_choke_id],
-                    "mathematical_cut_proof": f"Asserting NOT(Vulnerability_{top_choke_id[:8]}) reduces reachability formula to UNSAT across {choke_point_frequencies[top_choke_id]} path(s)."
-                }
+            matching_finding = next((f for f in findings if str(_field(f, "id", "")) == top_choke_id), None)
+            choke_node = next((n for n in graph.nodes.values() if n.finding_id == top_choke_id), None)
+            choke_title = (
+                str(_field(matching_finding, "title", ""))
+                if matching_finding is not None
+                else (choke_node.label if choke_node else "Primary Vulnerability")
+            )
+            choke_asset = (
+                str(_field(matching_finding, "affected_asset", "") or _field(matching_finding, "location", ""))
+                if matching_finding is not None
+                else str((choke_node.properties or {}).get("affected_asset", "") if choke_node else "")
+            )
+            critical_choke_point = {
+                "finding_id": top_choke_id,
+                "title": choke_title,
+                "affected_asset": choke_asset,
+                "paths_broken_count": choke_point_frequencies[top_choke_id],
+                "mathematical_cut_proof": f"Asserting NOT(Vulnerability_{top_choke_id[:8]}) reduces reachability formula to UNSAT across {choke_point_frequencies[top_choke_id]} path(s).",
+            }
 
         # 6. Format Nodes and Edges for Visual UI (compatible with frontend/app/attack-paths/page.tsx)
         ui_nodes = []
