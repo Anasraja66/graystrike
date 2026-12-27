@@ -11,7 +11,7 @@ services:
     expose:
       - "5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aptuser -d aptdb"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-aptuser} -d $${POSTGRES_DB:-aptdb}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -33,7 +33,7 @@ services:
       dockerfile: Dockerfile
     container_name: graystrike_api
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${GRAYSTRIKE_API_BIND_IP:-127.0.0.1}:${GRAYSTRIKE_API_PORT:-8000}:8000"
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
       - GRAYSTRIKE_STATE_DB_URL=postgresql+psycopg2://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
@@ -65,7 +65,7 @@ services:
         API_INTERNAL_URL: http://api:8000
     container_name: graystrike_web
     ports:
-      - "3000:3000"
+      - "${GRAYSTRIKE_WEB_BIND_IP:-127.0.0.1}:${GRAYSTRIKE_WEB_PORT:-3000}:3000"
     environment:
       - API_INTERNAL_URL=http://api:8000
       - NODE_ENV=production
