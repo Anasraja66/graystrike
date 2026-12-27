@@ -2,13 +2,14 @@
 APT Agents — FastAPI Main Application
 """
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.config import settings
-from app.core.database import engine, Base
+from app.core.database import AsyncSessionLocal, engine, Base
 from app.api.v1 import auth, organizations, projects, domains, scans, findings, reports, admin, billing, ci, easm, sast, swarm, remediation, github, audit, intel, guard, mcp
+from app.services.owner_bootstrap import bootstrap_owner_admin
 from app.services.scheduler_service import start_scheduler_background_loop
 import asyncio
 
@@ -25,6 +26,12 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     print("[INFO] Database tables verified.")
+
+    try:
+        async with AsyncSessionLocal() as session:
+            await bootstrap_owner_admin(session)
+    except Exception as boot_err:
+        print(f"[WARN] Owner bootstrap skipped: {boot_err}")
 
     # Start automated recurring scan scheduler loop
     scheduler_task = asyncio.create_task(start_scheduler_background_loop())
@@ -53,6 +60,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith(("/api/v1/auth", "/api/v1/admin")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # Routers
 app.include_router(auth.router,          prefix="/api/v1/auth",          tags=["Authentication"])

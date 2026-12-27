@@ -598,6 +598,47 @@ async def generate_verified_ebpf_shield(payload: EBPFShieldRequest) -> Dict[str,
     return ebpf_runtime_shield.synthesize_verified_policies(payload.cwe_ids)
 
 
+class SupportTicketRequest(BaseModel):
+    subject: str = Field(..., min_length=2, max_length=160)
+    target_domain: str = Field("platform", min_length=1, max_length=255)
+    notes: str = Field("", max_length=2000)
+    preferred_channel: Literal["email", "whatsapp", "call"] = "email"
+    contact_handle: Optional[str] = None
+
+
+@router.post("/tickets")
+async def book_support_ticket(
+    payload: SupportTicketRequest,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Allows any signed-in user to book a support/remediation ticket directly."""
+    req_id = f"tkt_{uuid.uuid4().hex[:8]}"
+    record = {
+        "request_id": req_id,
+        "audit_id": "direct-support-ticket",
+        "owner_org_id": actor["org_id"],
+        "requester_email": actor["email"],
+        "target_domain": payload.target_domain.strip() or "platform",
+        "subject": payload.subject.strip(),
+        "notes": payload.notes.strip(),
+        "security_score": 0,
+        "preferred_channel": payload.preferred_channel,
+        "contact_handle": (payload.contact_handle or actor["email"]).strip(),
+        "status": "REQUESTED",
+        "created_at": time.time(),
+    }
+    return persistence_store.create_support_ticket(record)
+
+
+@router.get("/tickets")
+async def list_my_support_tickets(
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Lists support tickets booked by the caller's organization."""
+    tickets = persistence_store.get_team_requests(owner_org_id=actor["org_id"], limit=50)
+    return {"org_id": actor["org_id"], "tickets": tickets}
+
+
 @router.get("/health")
 async def audit_health() -> Dict[str, str]:
     return {"status": "HEALTHY", "service": "GrayStrike Unified Audit Engine"}

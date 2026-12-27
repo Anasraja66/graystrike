@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import Boolean, Column, Float, Integer, String, Text, create_engine, delete, desc
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -137,6 +138,19 @@ class GuardApiKeyRow(Base):
     created_by = Column(String(255), nullable=True)
     created_at = Column(Float, index=True, nullable=False)
     last_used_at = Column(Float, nullable=True)
+
+
+class LoginOtpRow(Base):
+    __tablename__ = "gs_login_otps"
+
+    otp_id = Column(String(64), primary_key=True)
+    email = Column(String(255), index=True, nullable=False)
+    purpose = Column(String(32), default="login", nullable=False)
+    otp_hash = Column(String(64), nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    used = Column(Boolean, default=False, nullable=False)
+    expires_at = Column(Float, nullable=False)
+    created_at = Column(Float, index=True, nullable=False)
 
 
 class PersistenceStore:
@@ -587,6 +601,193 @@ class PersistenceStore:
             row.revoked = True
             db.commit()
             return True
+
+    # ------------------------------------------------------------------
+    # Email OTP 2FA Verification (Login & Signup Protection)
+    # ------------------------------------------------------------------
+    def create_login_otp(
+        self,
+        email: str,
+        purpose: str = "login",
+        ttl_seconds: int = 600,
+    ) -> Tuple[str, float]:
+        norm_email = email.strip().lower()
+        clean_purpose = (purpose or "login").strip().lower()
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = hashlib.sha256(f"{norm_email}:{clean_purpose}:{otp_code}".encode("utf-8")).hexdigest()
+        now = time.time()
+        expires_at = now + max(60, ttl_seconds)
+        otp_id = f"otp_{secrets.token_hex(8)}"
+
+        with self._lock, self.SessionLocal() as db:
+            # Invalidate prior unused OTPs for same email & purpose
+            prior = (
+                db.query(LoginOtpRow)
+                .filter(
+                    LoginOtpRow.email == norm_email,
+                    LoginOtpRow.purpose == clean_purpose,
+                    LoginOtpRow.used == False,  # noqa: E712
+                )
+                .all()
+            )
+            for p in prior:
+                p.used = True
+            db.add(
+                LoginOtpRow(
+                    otp_id=otp_id,
+                    email=norm_email,
+                    purpose=clean_purpose,
+                    otp_hash=otp_hash,
+                    attempts=0,
+                    used=False,
+                    expires_at=expires_at,
+                    created_at=now,
+                )
+            )
+            db.commit()
+        return otp_code, expires_at
+
+    def verify_login_otp(
+        self,
+        email: str,
+        otp_code: str,
+        purpose: str = "login",
+        max_attempts: int = 5,
+    ) -> Tuple[bool, str]:
+        norm_email = email.strip().lower()
+        clean_purpose = (purpose or "login").strip().lower()
+        clean_code = (otp_code or "").strip()
+        if not clean_code or len(clean_code) != 6 or not clean_code.isdigit():
+            return False, "Verification code must be 6 digits."
+
+        candidate_hash = hashlib.sha256(f"{norm_email}:{clean_purpose}:{clean_code}".encode("utf-8")).hexdigest()
+        now = time.time()
+
+        with self._lock, self.SessionLocal() as db:
+            row = (
+                db.query(LoginOtpRow)
+                .filter(
+                    LoginOtpRow.email == norm_email,
+                    LoginOtpRow.purpose == clean_purpose,
+                    LoginOtpRow.used == False,  # noqa: E712
+                )
+                .order_by(desc(LoginOtpRow.created_at))
+                .first()
+            )
+            if not row:
+                return False, "No active verification code found. Request a new code."
+            if now > row.expires_at:
+                row.used = True
+                db.commit()
+                return False, "Verification code has expired. Request a new code."
+            if row.attempts >= max_attempts:
+                row.used = True
+                db.commit()
+                return False, "Too many failed verification attempts. Request a new code."
+
+            if not hmac.compare_digest(row.otp_hash, candidate_hash):
+                row.attempts += 1
+                if row.attempts >= max_attempts:
+                    row.used = True
+                db.commit()
+                return False, "Invalid verification code."
+
+            row.used = True
+            db.commit()
+            return True, "VERIFIED"
+
+    # ------------------------------------------------------------------
+    # Platform Owner Admin Queries & Ticket Booking
+    # ------------------------------------------------------------------
+    def create_support_ticket(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock, self.SessionLocal() as db:
+            row = TeamRemediationRow(
+                request_id=record["request_id"],
+                audit_id=record.get("audit_id") or "general-support",
+                owner_org_id=record.get("owner_org_id") or "public",
+                requester_email=record["requester_email"],
+                target_domain=record.get("target_domain") or "platform",
+                security_score=int(record.get("security_score") or 0),
+                preferred_channel=record.get("preferred_channel") or "email",
+                contact_handle=record.get("contact_handle") or record["requester_email"],
+                status=record.get("status") or "REQUESTED",
+                created_at=float(record.get("created_at") or time.time()),
+                payload_json=json.dumps(record),
+            )
+            db.merge(row)
+            db.commit()
+            return record
+
+    def list_all_team_requests_admin(self, limit: int = 100) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 250))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(TeamRemediationRow)
+                .order_by(desc(TeamRemediationRow.created_at))
+                .limit(safe_limit)
+                .all()
+            )
+            return [json.loads(r.payload_json) for r in rows]
+
+    def update_team_request_status(
+        self,
+        request_id: str,
+        status: str,
+        admin_note: Optional[str] = None,
+        updated_by: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(TeamRemediationRow, request_id)
+            if not row:
+                return None
+            payload = json.loads(row.payload_json)
+            payload["status"] = status
+            payload["updated_at"] = time.time()
+            if admin_note is not None:
+                payload["admin_note"] = admin_note.strip()
+            if updated_by:
+                payload["updated_by"] = updated_by
+            row.status = status
+            row.payload_json = json.dumps(payload)
+            db.commit()
+            return payload
+
+    def list_all_audits_admin(self, limit: int = 100) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 250))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(AuditLogRow)
+                .order_by(desc(AuditLogRow.timestamp))
+                .limit(safe_limit)
+                .all()
+            )
+            return [json.loads(r.payload_json) for r in rows]
+
+    def list_all_guard_keys_admin(self, limit: int = 100) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 250))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(GuardApiKeyRow)
+                .order_by(desc(GuardApiKeyRow.created_at))
+                .limit(safe_limit)
+                .all()
+            )
+            return [
+                {
+                    "key_id": r.key_id,
+                    "owner_org_id": r.owner_org_id,
+                    "label": r.label,
+                    "key_prefix": r.key_prefix,
+                    "revoked": r.revoked,
+                    "created_by": r.created_by,
+                    "created_at": r.created_at,
+                    "last_used_at": r.last_used_at,
+                }
+                for r in rows
+            ]
+
+    def list_all_monitors_admin(self, limit: int = 100) -> List[Dict[str, Any]]:
+        return self.list_monitors(owner_org_id=None, limit=limit)
 
 
 persistence_store = PersistenceStore()

@@ -96,6 +96,7 @@ type AuthUser = {
   org_id?: string;
   org_name?: string;
   role?: string;
+  is_superadmin?: boolean;
 };
 
 type AuditFinding = {
@@ -313,6 +314,15 @@ export default function DashboardWorkspace() {
   const [prSnippet, setPrSnippet] = useState(
     "const q = 'SELECT * FROM orders WHERE id = ' + req.query.orderId;",
   );
+
+  // Direct Support Ticket Booking state
+  const [ticketDomain, setTicketDomain] = useState("elixlumi.com");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketNotes, setTicketNotes] = useState("");
+  const [ticketChannel, setTicketChannel] = useState<"email" | "whatsapp" | "call">("email");
+  const [ticketContact, setTicketContact] = useState("");
+  const [ticketSaving, setTicketSaving] = useState(false);
+  const [ticketStatusMsg, setTicketStatusMsg] = useState("");
   const [prLoading, setPrLoading] = useState(false);
   const [prResult, setPrResult] = useState<Record<string, unknown> | null>(null);
   const [prCreateLoading, setPrCreateLoading] = useState(false);
@@ -1130,6 +1140,11 @@ export default function DashboardWorkspace() {
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {user?.is_superadmin && (
+            <Link href="/admin" className="gs-btn gs-btn-primary gs-btn-sm">
+              Owner Admin Panel
+            </Link>
+          )}
           <Link href="/pricing" className="gs-btn gs-btn-dark-outline gs-btn-sm">
             Plans &amp; Upgrade
           </Link>
@@ -2279,6 +2294,78 @@ export default function DashboardWorkspace() {
         {/* TAB 6: TEAM FIXES & APPROVAL HISTORY */}
         {activeTab === "approvals" && (
           <div style={{ display: "grid", gap: "18px" }}>
+            <form
+              className="gs-dash-panel"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!token) return;
+                setTicketSaving(true);
+                setTicketStatusMsg("");
+                try {
+                  const res = await fetch(`${API_BASE}/api/v1/audit/tickets`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({
+                      subject: ticketSubject.trim(),
+                      target_domain: ticketDomain.trim() || "platform",
+                      notes: ticketNotes.trim(),
+                      preferred_channel: ticketChannel,
+                      contact_handle: ticketContact.trim() || user?.email || "",
+                    }),
+                  });
+                  if (res.ok) {
+                    setTicketStatusMsg("Support ticket booked! Our team and Owner Admin can see it now.");
+                    setTicketSubject("");
+                    setTicketNotes("");
+                    await loadLogs(token);
+                  } else {
+                    setTicketStatusMsg(`Could not book ticket (HTTP ${res.status}).`);
+                  }
+                } finally {
+                  setTicketSaving(false);
+                }
+              }}
+            >
+              <h2>Book a Support Ticket</h2>
+              <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
+                Need help securing your domain, Cloudflare WAF, chatbot, or DNS? Book a direct ticket for GrayStrike engineers.
+              </p>
+              <div className="gs-grid-split">
+                <label className="gs-field">
+                  <span>Subject *</span>
+                  <input type="text" required value={ticketSubject} onChange={(e) => setTicketSubject(e.target.value)} placeholder="e.g. Set up DMARC and Cloudflare Shield" />
+                </label>
+                <label className="gs-field">
+                  <span>Website / Domain</span>
+                  <input type="text" value={ticketDomain} onChange={(e) => setTicketDomain(e.target.value)} placeholder="elixlumi.com" />
+                </label>
+              </div>
+              <div className="gs-grid-split">
+                <label className="gs-field">
+                  <span>Reply Channel</span>
+                  <select value={ticketChannel} onChange={(e) => setTicketChannel(e.target.value as "email" | "whatsapp" | "call")}>
+                    <option value="email">Email</option>
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="call">Phone Call</option>
+                  </select>
+                </label>
+                <label className="gs-field">
+                  <span>Your Email or Phone</span>
+                  <input type="text" value={ticketContact} onChange={(e) => setTicketContact(e.target.value)} placeholder={user?.email || "owner@company.co.uk"} />
+                </label>
+              </div>
+              <label className="gs-field">
+                <span>Details</span>
+                <textarea rows={2} value={ticketNotes} onChange={(e) => setTicketNotes(e.target.value)} placeholder="Share hosting provider or preferred time..." />
+              </label>
+              <div className="gs-action-row" style={{ alignItems: "center" }}>
+                <button type="submit" className="gs-btn gs-btn-primary gs-btn-sm" disabled={ticketSaving}>
+                  {ticketSaving ? "Booking Ticket..." : "Book Support Ticket"}
+                </button>
+                {ticketStatusMsg && <span style={{ fontSize: "13px", color: "#04783a", fontWeight: 600 }}>{ticketStatusMsg}</span>}
+              </div>
+            </form>
+
             <div className="gs-dash-panel">
               <h2>Requests Sent to GrayStrike Team ({teamRequests.length})</h2>
               {teamRequests.length === 0 ? (

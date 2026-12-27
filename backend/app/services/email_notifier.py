@@ -59,3 +59,21 @@ def send_security_notification(
     except Exception as exc:
         logger.warning("SMTP notification failed for %s: %s", clean_recipient, exc)
         return {"sent": False, "reason": f"SMTP delivery error: {exc}"}
+
+
+def send_auth_otp_email(recipient: str, otp_code: str, purpose: str = "login") -> Dict[str, Any]:
+    """
+    Sends a 6-digit login/signup verification code to the user's email inbox.
+    Never logs or exposes the raw OTP in error payloads.
+    """
+    action_label = "create your workspace" if purpose == "signup" else "sign in to your account"
+    subject = "[GrayStrike Security] Your 6-digit login verification code"
+    body = (
+        f"Hello,\n\n"
+        f"Use this 6-digit verification code to {action_label} on GrayStrike:\n\n"
+        f"    {otp_code}\n\n"
+        f"This code expires in 10 minutes and can only be used once.\n"
+        f"If you did not request this code, ignore this message and review your password immediately.\n\n"
+        f"— GrayStrike Security"
+    )
+    return send_security_notification(recipient=recipient, subject=subject, body=body)

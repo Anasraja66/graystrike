@@ -32,9 +32,30 @@ class UserResponse(BaseModel):
     org_id: Optional[str]
     org_name: Optional[str]
     role: Optional[UserRole]
+    is_superadmin: bool = False
 
     class Config:
         from_attributes = True
+
+
+class OtpChallengeResponse(BaseModel):
+    status: str
+    requires_otp: bool = True
+    email: str
+    purpose: str
+    email_sent: bool
+    message: str
+
+
+class OtpVerifyRequest(BaseModel):
+    email: EmailStr
+    otp_code: str
+    purpose: str = "login"
+
+
+class OtpResendRequest(BaseModel):
+    email: EmailStr
+    purpose: str = "login"
 
 
 class TokenResponse(BaseModel):

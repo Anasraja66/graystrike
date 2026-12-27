@@ -8,8 +8,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-aptdb}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+    expose:
+      - "5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aptuser -d aptdb"]
       interval: 10s
@@ -19,8 +19,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: graystrike_redis
-    ports:
-      - "6379:6379"
+    expose:
+      - "6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -33,7 +33,7 @@ services:
       dockerfile: Dockerfile
     container_name: graystrike_api
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
       - GRAYSTRIKE_STATE_DB_URL=postgresql+psycopg2://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
@@ -42,6 +42,13 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - DEBUG=${DEBUG:-false}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      - GRAYSTRIKE_OWNER_EMAIL=${GRAYSTRIKE_OWNER_EMAIL:-anasraja868@gmail.com}
+      - GRAYSTRIKE_OWNER_PASSWORD=${GRAYSTRIKE_OWNER_PASSWORD:-}
+      - GRAYSTRIKE_ENABLE_SMTP_ALERTS=${GRAYSTRIKE_ENABLE_SMTP_ALERTS:-1}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
       - CLOUDFLARE_ZONE_ID=${CLOUDFLARE_ZONE_ID:-}
     depends_on:

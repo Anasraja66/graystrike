@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import GrayStrikeLanding from "@/components/GrayStrikeLanding";
 import AuthSplitView from "@/components/AuthSplitView";
 import DashboardWorkspace from "@/components/DashboardWorkspace";
+import AdminConsoleView from "@/components/AdminConsoleView";
 import AuditConsolePage from "@/app/audit-console/page";
 import PricingView from "@/components/PricingView";
 import PrivacyPage from "@/app/privacy/page";
@@ -50,11 +51,69 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
   });
 
-  it("renders Pennylane split-screen signup & login forms", () => {
+  it("renders Pennylane split-screen signup & 2-step email OTP verification forms", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: "OTP_SENT",
+        requires_otp: true,
+        email: "founder@company.co.uk",
+        purpose: "signup",
+        email_sent: true,
+        message: "A 6-digit verification code has been sent to founder@company.co.uk.",
+      }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
     render(<AuthSplitView initialMode="signup" />);
     expect(screen.getByRole("heading", { name: /Create your account/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
-    expect(screen.getByText(/Live Risk Alerts/i)).toBeInTheDocument();
+    expect(screen.getByText(/Email 2FA Login/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/Anas Raja/i), { target: { value: "Anas" } });
+    fireEvent.change(screen.getByPlaceholderText(/Anas Technology Ltd/i), { target: { value: "GrayStrike" } });
+    fireEvent.change(screen.getByPlaceholderText(/name@company\.co\.uk/i), { target: { value: "founder@company.co.uk" } });
+    fireEvent.change(screen.getByPlaceholderText(/••••••••/), { target: { value: "StrongPass123!" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create my account/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /Check your email for the 6-digit code/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /Verify Code & Sign In/i })).toBeInTheDocument();
+  });
+
+  it("renders Owner Admin Console tickets, users, and platform overview cleanly", async () => {
+    window.sessionStorage.setItem("gs_access_token", "owner-token");
+    window.sessionStorage.setItem(
+      "gs_auth_user",
+      JSON.stringify({ id: "owner-1", email: "anasraja868@gmail.com", is_superadmin: true }),
+    );
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        total_users: 4,
+        verified_users: 4,
+        active_users: 4,
+        total_audits: 7,
+        total_tickets: 1,
+        open_tickets: 1,
+        issued_guard_keys: 2,
+        active_monitors: 1,
+        users: [],
+        tickets: [],
+        audits: [],
+        guard_keys: [],
+      }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AdminConsoleView />);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /Owner Admin Control Center/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("heading", { name: /Book Support or Remediation Ticket/i })).toBeInTheDocument();
   });
 
   afterEach(() => {

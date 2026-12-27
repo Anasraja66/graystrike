@@ -1,7 +1,7 @@
 """
-Authentication API — Register, Login, Refresh, Logout
+Authentication API — Register, Login, Email 6-Digit OTP 2FA, Profile
 """
-from fastapi import APIRouter, Depends, HTTPException, Header, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -14,151 +14,32 @@ from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, decode_token
 from app.models.models import User, Organization, OrganizationMember, UserRole, ApiKey
 from app.schemas.auth import (
-    UserRegister, UserLogin, TokenResponse, UserResponse, OrganizationCreate
+    OtpChallengeResponse,
+    OtpResendRequest,
+    OtpVerifyRequest,
+    TokenResponse,
+    UserLogin,
+    UserRegister,
+    UserResponse,
 )
+from backend.app.services.audit_telemetry_store import RateLimitExceededError, SlidingWindowRateLimiter
+from backend.app.services.email_notifier import send_auth_otp_email
+from backend.app.services.persistence_store import persistence_store
 
 router = APIRouter()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+auth_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
 
 
-async def get_current_user(
-    token: Optional[str] = Depends(oauth2_scheme),
-    token_query: Optional[str] = Query(None, alias="token"),
-    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-    db: AsyncSession = Depends(get_db)
-) -> User:
-    """
-    Unified Authenticator:
-    Supports both Human JWT Bearer tokens (via header or query parameter) and Machine-to-Machine API Keys.
-    """
-    effective_token = token or token_query
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-    # 1. Check for API Key (CI/CD GitHub Actions)
-    raw_api_key = x_api_key or (effective_token if effective_token and effective_token.startswith("apt_live_") else None)
-    if raw_api_key:
-        key_hash = hashlib.sha256(raw_api_key.strip().encode()).hexdigest()
-        result = await db.execute(
-            select(ApiKey, User)
-            .join(User, ApiKey.user_id == User.id)
-            .where(ApiKey.key_hash == key_hash, ApiKey.is_active == True)
-        )
-        row = result.first()
-        if not row:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or revoked API Key",
-                headers={"WWW-Authenticate": "ApiKey"},
-            )
-        api_key_obj, user_obj = row
-        now = datetime.now(timezone.utc)
-        if api_key_obj.expires_at:
-            exp = api_key_obj.expires_at if api_key_obj.expires_at.tzinfo else api_key_obj.expires_at.replace(tzinfo=timezone.utc)
-            if exp < now:
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API Key has expired")
-
-        api_key_obj.last_used_at = now
-        await db.commit()
-
-        # Attach api_key metadata to user object
-        user_obj._api_key = api_key_obj
-        return user_obj
-
-    # 2. Check for Standard JWT Bearer Token (Dashboard Web UI)
-    if not effective_token:
-        raise credentials_exception
-
-    payload = decode_token(effective_token)
-    if not payload or payload.get("type") != "access":
-        raise credentials_exception
-
-    user_id = payload.get("sub")
-    if not user_id:
-        raise credentials_exception
-
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise credentials_exception
-    return user
+def _enforce_auth_rate_limit(request: Request, bucket_key: str) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        auth_rate_limiter.check_and_consume(f"auth:{bucket_key}:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
-    """Register a new user and create their organization."""
-    # Check if email exists
-    result = await db.execute(select(User).where(User.email == data.email))
-    if result.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
-
-    # Create user
-    user = User(
-        email=data.email,
-        password_hash=hash_password(data.password),
-        full_name=data.full_name,
-        is_verified=True,  # Skip email verification for now (dev mode)
-    )
-    db.add(user)
-    await db.flush()  # Get user.id
-
-    # Create organization
-    slug = data.org_name.lower().replace(" ", "-") + "-" + secrets.token_hex(3)
-    org = Organization(name=data.org_name, slug=slug)
-    db.add(org)
-    await db.flush()
-
-    # Add user as owner
-    membership = OrganizationMember(
-        organization_id=org.id,
-        user_id=user.id,
-        role=UserRole.OWNER
-    )
-    db.add(membership)
-    await db.commit()
-
-    # Generate tokens
-    access_token = create_access_token({
-        "sub": user.id,
-        "org_id": org.id,
-        "email": user.email,
-        "role": UserRole.OWNER.value,
-    })
-    refresh_token = create_refresh_token({"sub": user.id})
-
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        user=UserResponse(
-            id=user.id,
-            email=user.email,
-            full_name=user.full_name,
-            org_id=org.id,
-            org_name=org.name,
-            role=UserRole.OWNER
-        )
-    )
-
-
-@router.post("/login", response_model=TokenResponse)
-async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
-    """Login with email and password."""
-    result = await db.execute(select(User).where(User.email == form_data.username))
-    user = result.scalar_one_or_none()
-
-    if not user or not verify_password(form_data.password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
-        )
-
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Account deactivated")
-
-    # Get user's primary organization
+async def _issue_token_for_user(user: User, db: AsyncSession) -> TokenResponse:
     result = await db.execute(
         select(OrganizationMember, Organization)
         .join(Organization)
@@ -176,6 +57,7 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSessi
         "org_id": str(org_id) if org_id else None,
         "email": user.email,
         "role": role.value if hasattr(role, "value") else (str(role) if role else "owner"),
+        "is_superadmin": bool(user.is_superadmin),
     })
     refresh_token = create_refresh_token({"sub": user.id})
 
@@ -188,8 +70,222 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSessi
             full_name=user.full_name,
             org_id=org_id,
             org_name=org_name,
-            role=role
+            role=role,
+            is_superadmin=bool(user.is_superadmin),
+        ),
+    )
+
+
+async def get_current_user(
+    token: Optional[str] = Depends(oauth2_scheme),
+    token_query: Optional[str] = Query(None, alias="token"),
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """
+    Unified Authenticator:
+    Supports both Human JWT Bearer tokens (via header or query parameter) and Machine-to-Machine API Keys.
+    """
+    effective_token = token or token_query
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    raw_api_key = x_api_key or (effective_token if effective_token and effective_token.startswith("apt_live_") else None)
+    if raw_api_key:
+        key_hash = hashlib.sha256(raw_api_key.strip().encode()).hexdigest()
+        result = await db.execute(
+            select(ApiKey, User)
+            .join(User, ApiKey.user_id == User.id)
+            .where(ApiKey.key_hash == key_hash, ApiKey.is_active == True)  # noqa: E712
         )
+        row = result.first()
+        if not row:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or revoked API Key",
+                headers={"WWW-Authenticate": "ApiKey"},
+            )
+        api_key_obj, user_obj = row
+        now = datetime.now(timezone.utc)
+        if api_key_obj.expires_at:
+            exp = api_key_obj.expires_at if api_key_obj.expires_at.tzinfo else api_key_obj.expires_at.replace(tzinfo=timezone.utc)
+            if exp < now:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API Key has expired")
+
+        api_key_obj.last_used_at = now
+        await db.commit()
+        user_obj._api_key = api_key_obj
+        return user_obj
+
+    if not effective_token:
+        raise credentials_exception
+
+    payload = decode_token(effective_token)
+    if not payload or payload.get("type") != "access":
+        raise credentials_exception
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise credentials_exception
+
+    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))  # noqa: E712
+    user = result.scalar_one_or_none()
+    if not user:
+        raise credentials_exception
+    return user
+
+
+async def _create_user_and_org(data: UserRegister, verified: bool, db: AsyncSession) -> User:
+    clean_email = data.email.strip().lower()
+    result = await db.execute(select(User).where(User.email == clean_email))
+    if result.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    user = User(
+        email=clean_email,
+        password_hash=hash_password(data.password),
+        full_name=data.full_name,
+        is_verified=verified,
+    )
+    db.add(user)
+    await db.flush()
+
+    slug = data.org_name.lower().replace(" ", "-") + "-" + secrets.token_hex(3)
+    org = Organization(name=data.org_name, slug=slug)
+    db.add(org)
+    await db.flush()
+
+    membership = OrganizationMember(
+        organization_id=org.id,
+        user_id=user.id,
+        role=UserRole.OWNER,
+    )
+    db.add(membership)
+    await db.commit()
+    return user
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(data: UserRegister, request: Request, db: AsyncSession = Depends(get_db)):
+    """Register a new user and create their organization."""
+    _enforce_auth_rate_limit(request, data.email.lower())
+    user = await _create_user_and_org(data, verified=True, db=db)
+    return await _issue_token_for_user(user, db)
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
+    """Direct OAuth2 login (retained for automated API/CI clients)."""
+    clean_email = form_data.username.strip().lower()
+    _enforce_auth_rate_limit(request, clean_email)
+    result = await db.execute(select(User).where(User.email == clean_email))
+    user = result.scalar_one_or_none()
+
+    if not user or not verify_password(form_data.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="Account deactivated")
+    return await _issue_token_for_user(user, db)
+
+
+@router.post("/otp/register-challenge", response_model=OtpChallengeResponse)
+async def otp_register_challenge(data: UserRegister, request: Request, db: AsyncSession = Depends(get_db)):
+    """Registers an unverified workspace user and emails a 6-digit OTP verification code."""
+    clean_email = data.email.strip().lower()
+    _enforce_auth_rate_limit(request, f"reg:{clean_email}")
+    user = await _create_user_and_org(data, verified=False, db=db)
+    otp_code, _ = persistence_store.create_login_otp(user.email, purpose="signup")
+    mail_res = send_auth_otp_email(user.email, otp_code, purpose="signup")
+    return OtpChallengeResponse(
+        status="OTP_SENT",
+        email=user.email,
+        purpose="signup",
+        email_sent=bool(mail_res.get("sent", False)),
+        message=(
+            f"A 6-digit verification code has been sent to {user.email}."
+            if mail_res.get("sent")
+            else f"Verification code generated for {user.email}. Check SMTP email settings ({mail_res.get('reason')})."
+        ),
+    )
+
+
+@router.post("/otp/login-challenge", response_model=OtpChallengeResponse)
+async def otp_login_challenge(data: UserLogin, request: Request, db: AsyncSession = Depends(get_db)):
+    """Verifies password, enforces rate limit, and emails a 6-digit login verification code."""
+    clean_email = data.email.strip().lower()
+    _enforce_auth_rate_limit(request, f"login:{clean_email}")
+    result = await db.execute(select(User).where(User.email == clean_email))
+    user = result.scalar_one_or_none()
+    if not user or not verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administrator.")
+
+    otp_code, _ = persistence_store.create_login_otp(user.email, purpose="login")
+    mail_res = send_auth_otp_email(user.email, otp_code, purpose="login")
+    return OtpChallengeResponse(
+        status="OTP_SENT",
+        email=user.email,
+        purpose="login",
+        email_sent=bool(mail_res.get("sent", False)),
+        message=(
+            f"A 6-digit security code was sent to {user.email}."
+            if mail_res.get("sent")
+            else f"6-digit code queued for {user.email} ({mail_res.get('reason')})."
+        ),
+    )
+
+
+@router.post("/otp/verify", response_model=TokenResponse)
+async def otp_verify_and_issue_token(data: OtpVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Verifies the 6-digit email OTP code (max 5 attempts) and issues session JWT tokens."""
+    clean_email = data.email.strip().lower()
+    _enforce_auth_rate_limit(request, f"verify:{clean_email}")
+
+    ok, reason = persistence_store.verify_login_otp(clean_email, data.otp_code, purpose=data.purpose)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=reason)
+
+    result = await db.execute(select(User).where(User.email == clean_email))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account unavailable")
+
+    if not user.is_verified:
+        user.is_verified = True
+        await db.commit()
+
+    return await _issue_token_for_user(user, db)
+
+
+@router.post("/otp/resend", response_model=OtpChallengeResponse)
+async def otp_resend(data: OtpResendRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Issues a fresh 6-digit email OTP code for an existing active user."""
+    clean_email = data.email.strip().lower()
+    _enforce_auth_rate_limit(request, f"resend:{clean_email}")
+    result = await db.execute(select(User).where(User.email == clean_email))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="Active account not found")
+
+    otp_code, _ = persistence_store.create_login_otp(user.email, purpose=data.purpose)
+    mail_res = send_auth_otp_email(user.email, otp_code, purpose=data.purpose)
+    return OtpChallengeResponse(
+        status="OTP_SENT",
+        email=user.email,
+        purpose=data.purpose,
+        email_sent=bool(mail_res.get("sent", False)),
+        message=(
+            f"A fresh 6-digit security code was sent to {user.email}."
+            if mail_res.get("sent")
+            else f"New code queued for {user.email} ({mail_res.get('reason')})."
+        ),
     )
 
 
@@ -209,5 +305,6 @@ async def get_me(current_user: User = Depends(get_current_user), db: AsyncSessio
         full_name=current_user.full_name,
         org_id=row.OrganizationMember.organization_id if row else None,
         org_name=row.Organization.name if row else None,
-        role=row.OrganizationMember.role if row else None
+        role=row.OrganizationMember.role if row else None,
+        is_superadmin=bool(current_user.is_superadmin),
     )

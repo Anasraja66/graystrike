@@ -1,0 +1,192 @@
+"""
+Tests for GrayStrike Email 6-Digit OTP Login Protection, Security Headers Middleware,
+Ticket Booking, and Owner Admin Console RBAC (/api/v1/admin).
+"""
+
+import os
+import uuid
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+
+
+client = TestClient(app)
+
+
+def test_security_headers_present_on_api_and_no_store_on_auth():
+    res = client.get("/health")
+    assert res.status_code == 200
+    assert res.headers.get("x-content-type-options") == "nosniff"
+    assert res.headers.get("x-frame-options") == "DENY"
+    assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+    unauth_admin = client.get("/api/v1/admin/overview")
+    assert unauth_admin.status_code == 401
+    assert unauth_admin.headers.get("cache-control") == "no-store"
+
+
+def test_email_otp_signup_login_lockout_and_success():
+    unique_email = f"otpuser-{uuid.uuid4().hex[:8]}@company.co.uk"
+    captured_codes = []
+
+    def fake_send_otp(recipient: str, otp_code: str, purpose: str = "login"):
+        captured_codes.append((recipient, otp_code, purpose))
+        return {"sent": True, "recipient": recipient}
+
+    with (
+        patch("app.api.v1.auth.send_auth_otp_email", side_effect=fake_send_otp),
+        patch("backend.app.api.v1.auth.send_auth_otp_email", side_effect=fake_send_otp),
+    ):
+        reg_res = client.post(
+            "/api/v1/auth/otp/register-challenge",
+            json={
+                "email": unique_email,
+                "password": "StrongPassword123!",
+                "full_name": "Test Buyer",
+                "org_name": "Buyer Ltd",
+            },
+        )
+        assert reg_res.status_code == 200
+        assert reg_res.json()["requires_otp"] is True
+        assert reg_res.json()["email_sent"] is True
+        assert len(captured_codes) == 1
+        signup_otp = captured_codes[0][1]
+        assert len(signup_otp) == 6 and signup_otp.isdigit()
+
+        # 5 wrong attempts must lock out the active OTP
+        for _ in range(5):
+            bad_verify = client.post(
+                "/api/v1/auth/otp/verify",
+                json={"email": unique_email, "otp_code": "000000", "purpose": "signup"},
+            )
+            assert bad_verify.status_code == 401
+
+        # Even original OTP is now invalidated after 5 failed attempts
+        locked_verify = client.post(
+            "/api/v1/auth/otp/verify",
+            json={"email": unique_email, "otp_code": signup_otp, "purpose": "signup"},
+        )
+        assert locked_verify.status_code == 401
+
+        # Resend issues fresh valid 6-digit OTP and verifies cleanly
+        resend_res = client.post(
+            "/api/v1/auth/otp/resend",
+            json={"email": unique_email, "purpose": "signup"},
+        )
+        assert resend_res.status_code == 200
+        fresh_otp = captured_codes[-1][1]
+
+        ok_verify = client.post(
+            "/api/v1/auth/otp/verify",
+            json={"email": unique_email, "otp_code": fresh_otp, "purpose": "signup"},
+        )
+        assert ok_verify.status_code == 200
+        tok_body = ok_verify.json()
+        assert tok_body["access_token"]
+        assert tok_body["user"]["is_superadmin"] is False
+
+        # Login challenge requires valid password then emits login OTP
+        bad_pw = client.post(
+            "/api/v1/auth/otp/login-challenge",
+            json={"email": unique_email, "password": "WrongPassword!"},
+        )
+        assert bad_pw.status_code == 401
+
+        login_chal = client.post(
+            "/api/v1/auth/otp/login-challenge",
+            json={"email": unique_email, "password": "StrongPassword123!"},
+        )
+        assert login_chal.status_code == 200
+        login_otp = captured_codes[-1][1]
+        login_ok = client.post(
+            "/api/v1/auth/otp/verify",
+            json={"email": unique_email, "otp_code": login_otp, "purpose": "login"},
+        )
+        assert login_ok.status_code == 200
+        assert login_ok.json()["access_token"]
+
+
+def test_owner_admin_rbac_tickets_users_and_activity():
+    # Regular user registers -> is_superadmin=False -> MUST get 403 on /api/v1/admin/*
+    reg_email = f"regular-{uuid.uuid4().hex[:8]}@sme.co.uk"
+    reg_res = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": reg_email,
+            "password": "StrongPassword123!",
+            "full_name": "Regular User",
+            "org_name": "SME Client",
+        },
+    )
+    assert reg_res.status_code == 201
+    reg_tok = reg_res.json()["access_token"]
+    reg_user_id = reg_res.json()["user"]["id"]
+
+    assert client.get("/api/v1/admin/overview", headers={"Authorization": f"Bearer {reg_tok}"}).status_code == 403
+    assert client.get("/api/v1/admin/users", headers={"Authorization": f"Bearer {reg_tok}"}).status_code == 403
+    assert client.get("/api/v1/admin/tickets", headers={"Authorization": f"Bearer {reg_tok}"}).status_code == 403
+
+    # Regular user books a support ticket via /api/v1/audit/tickets
+    book_res = client.post(
+        "/api/v1/audit/tickets",
+        headers={"Authorization": f"Bearer {reg_tok}"},
+        json={
+            "subject": "Need Cloudflare Shield help",
+            "target_domain": "sme-client.co.uk",
+            "notes": "Please configure HSTS and DMARC",
+            "preferred_channel": "whatsapp",
+            "contact_handle": "+447700900123",
+        },
+    )
+    assert book_res.status_code == 200
+    ticket_id = book_res.json()["request_id"]
+
+    # Bootstrap owner account via env inside TestClient lifespan
+    owner_email = f"owner-{uuid.uuid4().hex[:6]}@graystrike.co.uk"
+    owner_pw = "OwnerSecretPass123!"
+    with patch.dict(
+        os.environ,
+        {"GRAYSTRIKE_OWNER_EMAIL": owner_email, "GRAYSTRIKE_OWNER_PASSWORD": owner_pw},
+    ):
+        with TestClient(app) as admin_client:
+            login_res = admin_client.post(
+                "/api/v1/auth/login",
+                data={"username": owner_email, "password": owner_pw},
+            )
+            assert login_res.status_code == 200
+            owner_tok = login_res.json()["access_token"]
+            assert login_res.json()["user"]["is_superadmin"] is True
+
+            ov = admin_client.get("/api/v1/admin/overview", headers={"Authorization": f"Bearer {owner_tok}"})
+            assert ov.status_code == 200
+            assert ov.json()["total_users"] >= 2
+
+            tkt_list = admin_client.get("/api/v1/admin/tickets", headers={"Authorization": f"Bearer {owner_tok}"})
+            assert tkt_list.status_code == 200
+            ids = {t["request_id"] for t in tkt_list.json()["tickets"]}
+            assert ticket_id in ids
+
+            upd = admin_client.patch(
+                f"/api/v1/admin/tickets/{ticket_id}",
+                headers={"Authorization": f"Bearer {owner_tok}"},
+                json={"status": "RESOLVED", "admin_note": "Configured Cloudflare and DMARC"},
+            )
+            assert upd.status_code == 200
+            assert upd.json()["status"] == "RESOLVED"
+
+            # Owner can suspend regular user
+            susp = admin_client.patch(
+                f"/api/v1/admin/users/{reg_user_id}/status",
+                headers={"Authorization": f"Bearer {owner_tok}"},
+                json={"is_active": False},
+            )
+            assert susp.status_code == 200
+            assert susp.json()["is_active"] is False
+
+            # Suspended user cannot request OTP login
+            blocked_login = admin_client.post(
+                "/api/v1/auth/otp/login-challenge",
+                json={"email": reg_email, "password": "StrongPassword123!"},
+            )
+            assert blocked_login.status_code == 403
