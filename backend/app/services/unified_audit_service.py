@@ -34,6 +34,16 @@ from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.formal_attack_graph import FormalAttackPathEngine
 from backend.app.services.tech_stack_detector import TechStackDetector
+from backend.app.services.agent_injection_defense import (
+    CaMeLCapabilityGuard,
+    CapabilityTaggedValue,
+    ProgentPolicyEngine,
+    ProgentToolPolicy,
+    ProvenanceLevel,
+    SpotlightingTransformer,
+)
+from backend.app.services.web_ifc_taint_engine import web_ifc_taint_engine
+from backend.app.services.ebpf_runtime_shield import ebpf_runtime_shield
 
 
 class AuditRequest(BaseModel):
@@ -98,6 +108,35 @@ class UnifiedAuditService:
                 "status": "BLOCKED_BY_POLICY",
                 "layer": "Sigma_U",
                 "error": gamma_u.get("reason"),
+                "timestamp": time.time(),
+            }
+
+        # ---------------------------------------------------------
+        # Step 1.5: Track 1 Progent Least-Privilege & Monotonic Confinement Gate
+        # ---------------------------------------------------------
+        scoped_policy = ProgentToolPolicy(
+            policy_id=f"graystrike-audit-{domain}",
+            allowed_tools=ProgentPolicyEngine.DEFAULT_AUDIT_POLICY.allowed_tools,
+            allowed_domains=frozenset({domain}),
+            max_crawl_pages=10,
+            allow_network_egress=request.scan_mode != "demo",
+            allow_code_write=False,
+            allow_auto_merge=False,
+        )
+        progent_confinement = ProgentPolicyEngine.verify_monotonic_confinement(
+            ProgentPolicyEngine.DEFAULT_AUDIT_POLICY,
+            scoped_policy,
+        )
+        progent_tool_check = ProgentPolicyEngine.enforce_tool_call(
+            "http_passive_get" if request.scan_mode != "demo" else "cegis_dry_run",
+            {"domain": domain, "max_pages": 10, "auto_merge": False},
+            scoped_policy,
+        )
+        if not progent_tool_check["allowed"]:
+            return {
+                "status": "BLOCKED_BY_PROGENT_POLICY",
+                "layer": "ProgentLeastPrivilege",
+                "error": progent_tool_check["decision"],
                 "timestamp": time.time(),
             }
 
@@ -419,6 +458,40 @@ class UnifiedAuditService:
             rho_pairwise_cofailure=0.02,
         )
 
+        # ---------------------------------------------------------
+        # Step 7.5: Track 1-3 Research Defense Telemetry (Spotlighting, CaMeL, Web IFC, eBPF)
+        # ---------------------------------------------------------
+        evidence_blob = " ".join(
+            f"{item.get('title', '')} {item.get('location', '')} {item.get('evidence', '')}"
+            for item in remediation_results[:8]
+        )
+        spotlit_telemetry = SpotlightingTransformer.isolate_untrusted_payload(
+            source_label=domain,
+            raw_text=evidence_blob[:2048],
+            mode="delimit",
+        )
+        tagged_web_blob = CapabilityTaggedValue(
+            value=evidence_blob[:512],
+            provenance=ProvenanceLevel.UNTRUSTED_WEB,
+            source_id=f"web:{domain}",
+            allowed_sinks=frozenset({"audit_report", "spotlighting_viewer"}),
+        )
+        camel_report_check = CaMeLCapabilityGuard.check_sink_flow("audit_report", tagged_web_blob)
+        camel_exec_guard = CaMeLCapabilityGuard.check_sink_flow("command_exec", tagged_web_blob)
+
+        combined_code_sample = "\n".join(
+            str(item.get("original_code") or "") for item in remediation_results if item.get("original_code")
+        )
+        ifc_assessment = web_ifc_taint_engine.run_full_assessment(
+            code=combined_code_sample or None,
+            endpoints=discovered_endpoints,
+            principal_role=request.user_role or "analyst",
+            request_args={"target_url": url},
+        )
+        ebpf_shield_preview = ebpf_runtime_shield.synthesize_verified_policies(
+            [str(item.get("cwe")) for item in remediation_results if item.get("cwe")]
+        )
+
         elapsed_sec = round(time.time() - start_time, 3)
         pr_branch = f"graystrike/auto-fix-{domain.replace('.', '-')}-{int(time.time())}"
         human_gate = {
@@ -480,6 +553,24 @@ class UnifiedAuditService:
                 ),
             },
             "human_approval_gate": human_gate,
+            "research_defense_telemetry": {
+                "track_1_agent_defense": {
+                    "progent_confinement": progent_confinement,
+                    "progent_tool_enforcement": progent_tool_check,
+                    "spotlighting": spotlit_telemetry["injection_scan"],
+                    "camel_control_isolation": {
+                        "report_sink_allowed": camel_report_check["allowed"],
+                        "command_exec_blocked": not camel_exec_guard["allowed"],
+                        "guard_decision": camel_exec_guard["decision"],
+                    },
+                },
+                "track_2_web_ifc_taint": ifc_assessment,
+                "track_3_ebpf_runtime_shield": {
+                    "verified_policies": ebpf_shield_preview["verified_count"],
+                    "rejected_policies": ebpf_shield_preview["rejected_count"],
+                    "estimated_cpu_overhead_pct": ebpf_shield_preview["estimated_total_cpu_overhead_pct"],
+                },
+            },
             "limitations": limitations,
             "pull_request_branch": pr_branch,
         }

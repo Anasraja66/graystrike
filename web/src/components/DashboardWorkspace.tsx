@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import AgentFirewallTab from "@/components/AgentFirewallTab";
 import {
   Activity,
+  Bot,
   Check,
   CheckCircle2,
   Code2,
@@ -85,7 +87,7 @@ const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "")
 const TOKEN_KEY = "gs_access_token";
 const USER_KEY = "gs_auth_user";
 
-type TabId = "overview" | "shield" | "cegis" | "github" | "intel" | "approvals";
+type TabId = "overview" | "shield" | "guard" | "cegis" | "github" | "intel" | "approvals";
 
 type AuthUser = {
   id: string;
@@ -1075,6 +1077,7 @@ export default function DashboardWorkspace() {
   const navItems: Array<{ id: TabId; label: string; icon: typeof Globe }> = [
     { id: "overview", label: "Website Health Check", icon: Globe },
     { id: "shield", label: "Website Shield & Exposure", icon: Layers },
+    { id: "guard", label: "AI Agent & Bot Firewall", icon: Bot },
     { id: "cegis", label: "Code Safety Check", icon: Code2 },
     { id: "github", label: "GitHub Code Review", icon: GitBranch },
     { id: "intel", label: "Live Risk Alerts", icon: Radar },
@@ -1894,6 +1897,9 @@ export default function DashboardWorkspace() {
             </form>
           </div>
         )}
+
+        {/* TAB 2.5: AI AGENT, CHATBOT & AUTOMATION FIREWALL */}
+        {activeTab === "guard" && <AgentFirewallTab apiBase={API_BASE} />}
 
         {/* TAB 3: CODE SAFETY CHECK */}
         {activeTab === "cegis" && (

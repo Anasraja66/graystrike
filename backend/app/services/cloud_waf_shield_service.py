@@ -12,6 +12,7 @@ import httpx
 
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
+from backend.app.services.ebpf_runtime_shield import ebpf_runtime_shield
 
 
 class CloudWAFShieldService:
@@ -140,6 +141,7 @@ class CloudWAFShieldService:
                 remote_error = f"Cloudflare API push failed: {exc}"
 
         shield_id = f"shd_{uuid.uuid4().hex[:10]}"
+        ebpf_policies = ebpf_runtime_shield.synthesize_verified_policies(requested_cwes)
         shield_record = {
             "status": "SHIELD_ACTIVE",
             "shield_id": shield_id,
@@ -153,6 +155,7 @@ class CloudWAFShieldService:
             "remote_error": remote_error,
             "active_waf_rules": len(rules_generated),
             "rules": rules_generated,
+            "ebpf_runtime_shield": ebpf_policies,
             "rollback_supported": True,
             "activated_at": time.time(),
             "deployment_note": (

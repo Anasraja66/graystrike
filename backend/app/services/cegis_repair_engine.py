@@ -16,6 +16,8 @@ except ImportError:
     HAS_Z3 = False
 
 from backend.app.services.local_model_service import local_model_service
+from backend.app.services.sanitizer_patch_verifier import vrpilot_feedback_verifier
+from backend.app.services.web_ifc_taint_engine import HybridDynamicTaintAnalyzer
 
 
 class CEGISRepairEngine:
@@ -450,17 +452,30 @@ class CEGISRepairEngine:
 
         return False, f"Unsupported fault_type '{fault_type}' — no formal Z3 model available (fail-closed)"
 
+    def repair_from_sanitizer_log(self, sanitizer_log: str, target_code: str) -> Dict[str, Any]:
+        """
+        Executes San2Patch (USENIX 2025) + AutoPatch + VRpilot feedback loop
+        backed by this engine's formal Z3 SMT verifier.
+        """
+        return vrpilot_feedback_verifier.run_feedback_loop(
+            sanitizer_log=sanitizer_log,
+            target_code=target_code,
+            z3_verifier_fn=self.z3_cegis_verify,
+        )
+
     def repair_code(self, original_code: str, declared_symbols: Optional[Set[str]] = None) -> Dict[str, Any]:
         """
         Convenience wrapper around run_cegis_repair for unified audit interfaces.
         """
         result = self.run_cegis_repair(original_code, declared_symbols)
+        dta = HybridDynamicTaintAnalyzer.analyze(result.get("repaired_code") or "")
         return {
             "repaired_code": result.get("repaired_code"),
             "unified_diff": result.get("unified_diff"),
             "status": result.get("status"),
             "smt_verified": bool(result.get("smt_verified", False)),
             "applied_fixes": result.get("fixes_applied", []),
+            "taint_analysis": dta,
             "repair_time_ms": result.get("repair_time_ms", 1.2)
         }
 

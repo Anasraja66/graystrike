@@ -97,6 +97,9 @@ describe("GrayStrike Next.js App", () => {
     fireEvent.click(screen.getByRole("button", { name: /Live Risk Alerts/i }));
     expect(screen.getByRole("heading", { name: /24\/7 Automatic Website Monitoring/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Check Website Libraries & Outdated Packages \(All Stacks\)/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI Agent & Bot Firewall/i }));
+    expect(screen.getByRole("heading", { name: /Protect Your Chatbots, AI Agents & n8n\/Zapier Workflows/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Check Safety Now/i })).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 

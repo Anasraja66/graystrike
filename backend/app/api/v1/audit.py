@@ -25,6 +25,8 @@ from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
+from backend.app.services.cegis_repair_engine import cegis_engine
+from backend.app.services.ebpf_runtime_shield import ebpf_runtime_shield
 
 try:
     from backend.app.services.report_generator import ReportGenerator
@@ -566,6 +568,34 @@ async def acknowledge_monitor_alert(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
     return updated
+
+
+class SanitizerRepairRequest(BaseModel):
+    sanitizer_log: str = Field(..., min_length=1, description="Runtime sanitizer, crash, or exploit trace log")
+    target_code: str = Field(..., min_length=1, description="Vulnerable source snippet to patch")
+
+
+class EBPFShieldRequest(BaseModel):
+    cwe_ids: List[str] = Field(default_factory=lambda: ["CWE-78", "CWE-918", "CWE-22"])
+
+
+@router.post("/research-defenses/sanitizer-repair")
+async def run_sanitizer_feedback_repair(payload: SanitizerRepairRequest) -> Dict[str, Any]:
+    """
+    Executes San2Patch (USENIX Security 2025) + AutoPatch + VRpilot + Z3 SMT feedback loop.
+    """
+    return cegis_engine.repair_from_sanitizer_log(
+        sanitizer_log=payload.sanitizer_log,
+        target_code=payload.target_code,
+    )
+
+
+@router.post("/research-defenses/ebpf-shield")
+async def generate_verified_ebpf_shield(payload: EBPFShieldRequest) -> Dict[str, Any]:
+    """
+    Synthesizes formally proof-checked eBPF/Tetragon runtime safety policies for given CWEs.
+    """
+    return ebpf_runtime_shield.synthesize_verified_policies(payload.cwe_ids)
 
 
 @router.get("/health")
