@@ -118,6 +118,8 @@ class CloudShieldRequest(BaseModel):
 class DependencyScanRequest(BaseModel):
     package_json_content: Optional[str] = None
     requirements_txt_content: Optional[str] = None
+    composer_json_content: Optional[str] = None
+    go_mod_content: Optional[str] = None
 
 
 class CyberEssentialsPackRequest(BaseModel):
@@ -228,15 +230,27 @@ async def disable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
 
 @router.post("/scan-dependencies")
 async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
-    """Scans submitted package.json and/or requirements.txt manifests for vulnerable dependency versions."""
-    if not request.package_json_content and not request.requirements_txt_content:
-        raise HTTPException(status_code=400, detail="Provide package_json_content or requirements_txt_content")
+    """Scans submitted package.json, requirements.txt, composer.json, and/or go.mod manifests."""
+    if not any([
+        request.package_json_content,
+        request.requirements_txt_content,
+        request.composer_json_content,
+        request.go_mod_content,
+    ]):
+        raise HTTPException(
+            status_code=400,
+            detail="Provide package_json_content, requirements_txt_content, composer_json_content, or go_mod_content",
+        )
 
     results: Dict[str, Any] = {}
     if request.package_json_content:
         results["npm"] = dependency_vuln_scanner.scan_package_json(request.package_json_content)
     if request.requirements_txt_content:
         results["pypi"] = dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content)
+    if request.composer_json_content:
+        results["packagist"] = dependency_vuln_scanner.scan_composer_json(request.composer_json_content)
+    if request.go_mod_content:
+        results["go"] = dependency_vuln_scanner.scan_go_mod(request.go_mod_content)
     return results
 
 

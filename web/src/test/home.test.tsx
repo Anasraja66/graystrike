@@ -96,6 +96,7 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByText(/GitHub Auto-Fix Pull Request/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Live Risk Alerts/i }));
     expect(screen.getByRole("heading", { name: /24\/7 Automatic Website Monitoring/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Check Website Libraries & Outdated Packages \(All Stacks\)/i })).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 

@@ -20,7 +20,7 @@ class CVETriageRequest(BaseModel):
 
 
 class OSVPackageQueryRequest(BaseModel):
-    ecosystem: Literal["npm", "pypi"] = Field("npm", description="Package ecosystem: npm or pypi")
+    ecosystem: Literal["npm", "pypi", "packagist", "go"] = Field("npm", description="Package ecosystem: npm, pypi, packagist, or go")
     package_name: str = Field(..., min_length=1, description="Package name")
     version: Optional[str] = Field(None, description="Optional installed package version")
 

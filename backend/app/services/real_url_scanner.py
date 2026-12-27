@@ -17,6 +17,7 @@ import httpx
 
 from backend.app.services.deep_web_inspector import DeepWebInspector
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError, SSRFValidationResult
+from backend.app.services.tech_stack_detector import TechStackDetector
 
 
 class RealURLScanner:
@@ -245,6 +246,8 @@ class RealURLScanner:
         resp_headers = {k.lower(): v for k, v in response.headers.items()}
         final_parsed = urllib.parse.urlparse(current_url)
         is_https = final_parsed.scheme == "https"
+        raw_cookies = response.headers.get_list("set-cookie")
+        tech_stack = TechStackDetector.detect(resp_headers, raw_cookies, bounded_html_body)
 
         base_endpoints = (
             self._extract_passive_endpoints(current_url, bounded_html_body)
@@ -257,7 +260,7 @@ class RealURLScanner:
             is_https=is_https,
             status_code=response.status_code,
             resp_headers=resp_headers,
-            raw_set_cookies=response.headers.get_list("set-cookie"),
+            raw_set_cookies=raw_cookies,
             cors_headers=auth_cors_headers or cors_probe_headers,
             exposed_artifacts=[],
             authenticated_cors=bool(auth_cors_headers),
@@ -286,6 +289,7 @@ class RealURLScanner:
             "authenticated_scan": bool(safe_auth),
             "protected_routes_checked": protected_routes_checked,
             "deep_inventory": deep_result.get("deep_inventory"),
+            "tech_stack": tech_stack,
             "validated_target": validation.normalized_url,
             "final_url": current_url,
             "resolved_ips": validation.resolved_ips,

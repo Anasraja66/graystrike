@@ -1085,3 +1085,52 @@ def test_deep_web_inspector_js_secrets_openapi_graphql_and_attack_graph_choke_po
     assert ag["total_paths"] >= 1
     assert ag["critical_choke_point"] is not None
     assert ag["critical_choke_point"]["paths_broken_count"] >= 1
+
+
+def test_tech_stack_tailored_fixes_and_polyglot_dependency_manifests():
+    from backend.app.services.tech_stack_detector import TechStackDetector
+    from backend.app.main import app
+
+    # 1. WordPress / Apache -> .htaccess fixes
+    wp_stack = TechStackDetector.detect(
+        {"server": "Apache/2.4.57", "x-powered-by": "PHP/8.2"},
+        [],
+        '<html><link rel="stylesheet" href="/wp-content/themes/flavor/style.css"/></html>',
+    )
+    assert wp_stack["primary_stack"] == "wordpress"
+    assert wp_stack["web_server"] == "apache"
+    wp_hsts = TechStackDetector.tailored_fix_for("CWE-319", wp_stack, "shop.co.uk", "default")
+    assert ".htaccess" in wp_hsts and "Header always set" in wp_hsts
+
+    # 2. Laravel / PHP + Cloudflare -> Laravel middleware / Cloudflare hint
+    lav_stack = TechStackDetector.detect(
+        {"server": "cloudflare", "cf-ray": "abc123", "x-powered-by": "PHP/8.3"},
+        ["laravel_session=xyz; Path=/", "XSRF-TOKEN=123; Path=/"],
+        "<html></html>",
+    )
+    assert lav_stack["primary_stack"] == "laravel"
+    assert lav_stack["edge_proxy"] == "cloudflare"
+    lav_cors = TechStackDetector.tailored_fix_for("CWE-942", lav_stack, "app.co.uk", "default")
+    assert "config/cors.php" in lav_cors and "https://app.co.uk" in lav_cors
+
+    # 3. Django -> settings.py fixes
+    dj_stack = TechStackDetector.detect({"server": "gunicorn"}, ["csrftoken=abc123; Path=/"], "<html></html>")
+    assert dj_stack["primary_stack"] == "django"
+    dj_hsts = TechStackDetector.tailored_fix_for("CWE-319", dj_stack, "api.co.uk", "default")
+    assert "SECURE_HSTS_SECONDS" in dj_hsts
+
+    # 4. Composer (PHP/Laravel) & go.mod scanning via API
+    with TestClient(app) as client:
+        dep_resp = client.post(
+            "/api/v1/audit/scan-dependencies",
+            json={
+                "composer_json_content": '{"require":{"laravel/framework":"^10.10.0","guzzlehttp/guzzle":"^7.5.0"}}',
+                "go_mod_content": "module svc\nrequire (\n\tgolang.org/x/net v0.17.0\n)",
+            },
+        )
+        assert dep_resp.status_code == 200
+        body = dep_resp.json()
+        assert body["packagist"]["vulnerable_count"] == 2
+        assert "composer require" in body["packagist"]["findings"][0]["remediation_command"]
+        assert body["go"]["vulnerable_count"] == 1
+        assert "go get golang.org/x/net@v0.23.0" == body["go"]["findings"][0]["remediation_command"]

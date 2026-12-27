@@ -33,6 +33,7 @@ from backend.app.services.audit_telemetry_store import audit_telemetry_store
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.formal_attack_graph import FormalAttackPathEngine
+from backend.app.services.tech_stack_detector import TechStackDetector
 
 
 class AuditRequest(BaseModel):
@@ -163,6 +164,7 @@ class UnifiedAuditService:
         # ---------------------------------------------------------
         discovered_endpoints: List[str] = []
         http_telemetry: Dict[str, Any] = {}
+        tech_stack: Optional[Dict[str, Any]] = None
 
         if request.scan_mode == "demo":
             scan_mode_label = "SANDBOX_DEMO_SIMULATION"
@@ -194,9 +196,11 @@ class UnifiedAuditService:
                 }
             discovered_findings = live_scan["findings"]
             discovered_endpoints = []
+            tech_stack = live_scan.get("tech_stack")
             http_telemetry = {
                 "final_url": live_scan["final_url"],
                 "authenticated_scan": False,
+                "tech_stack": tech_stack,
                 "resolved_ips": live_scan["resolved_ips"],
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
@@ -237,11 +241,13 @@ class UnifiedAuditService:
 
             discovered_findings = live_scan["findings"]
             discovered_endpoints = live_scan["discovered_endpoints"]
+            tech_stack = live_scan.get("tech_stack")
             http_telemetry = {
                 "final_url": live_scan["final_url"],
                 "authenticated_scan": live_scan.get("authenticated_scan", False),
                 "protected_routes_checked": live_scan.get("protected_routes_checked", []),
                 "deep_inventory": live_scan.get("deep_inventory"),
+                "tech_stack": tech_stack,
                 "resolved_ips": live_scan["resolved_ips"],
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
@@ -301,7 +307,7 @@ class UnifiedAuditService:
                 "unified_diff": unified_diff,
                 "smt_verified": smt_ok,
                 "z3_verdict": z3_verdict,
-                "business_summary": self._plain_english_summary(finding["cwe"], finding["title"], smt_ok, domain=domain),
+                "business_summary": self._plain_english_summary(finding["cwe"], finding["title"], smt_ok, domain=domain, tech_stack=tech_stack),
                 "regression_verification": self.regression_synthesizer.execute_regression_verification(
                     finding["cwe"], repaired_code or ""
                 ),
@@ -504,7 +510,11 @@ class UnifiedAuditService:
 
     @staticmethod
     def _plain_english_summary(
-        cwe: str, fallback_title: str, smt_ok: bool, domain: str = "yourdomain.com"
+        cwe: str,
+        fallback_title: str,
+        smt_ok: bool,
+        domain: str = "yourdomain.com",
+        tech_stack: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, str]:
         mapping = {
             "CWE-89": (
@@ -602,12 +612,13 @@ class UnifiedAuditService:
             cwe,
             (fallback_title, "Security configuration can be strengthened in one click.", ""),
         )
+        tailored_fix = TechStackDetector.tailored_fix_for(cwe, tech_stack, domain, copy_fix)
         quick_action = "Protection checked & safe" if smt_ok else "Can be protected in 1 click"
         return {
             "plain_title": plain_title,
             "business_impact": business_impact,
             "quick_action": quick_action,
-            "copy_fix": copy_fix,
+            "copy_fix": tailored_fix,
         }
 
     def _demo_simulation_findings(self, target_url: str) -> List[Dict[str, Any]]:

@@ -239,10 +239,10 @@ class CVEThreatIntelService:
         }
 
     def query_osv_package(self, ecosystem: str, package_name: str, version: Optional[str] = None) -> Dict[str, Any]:
-        eco_map = {"npm": "npm", "pypi": "PyPI"}
+        eco_map = {"npm": "npm", "pypi": "PyPI", "packagist": "Packagist", "go": "Go"}
         osv_eco = eco_map.get(ecosystem.lower().strip())
         if not osv_eco:
-            raise ValueError("Unsupported ecosystem; use 'npm' or 'pypi'.")
+            raise ValueError("Unsupported ecosystem; use 'npm', 'pypi', 'packagist', or 'go'.")
 
         pkg = package_name.strip()
         if not pkg:

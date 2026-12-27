@@ -155,6 +155,13 @@ type AuditResult = {
       api_routes_mapped?: number;
       scan_duration_ms?: number;
     } | null;
+    tech_stack?: {
+      primary_stack?: string;
+      display_name?: string;
+      web_server?: string;
+      edge_proxy?: string;
+      signals_observed?: string[];
+    } | null;
   };
   discovered_endpoints?: string[];
   attack_graph?: {
@@ -324,16 +331,29 @@ export default function DashboardWorkspace() {
     summary: string;
     sources: Record<string, string>;
   } | null>(null);
+  const [manifestKind, setManifestKind] = useState<"npm" | "pypi" | "packagist" | "go">("npm");
   const [pkgJsonInput, setPkgJsonInput] = useState(
     '{\n  "dependencies": {\n    "lodash": "^4.17.15",\n    "axios": "1.5.0"\n  }\n}',
   );
-  const [depResult, setDepResult] = useState<{
-    npm?: {
-      packages_scanned: number;
-      vulnerable_count: number;
-      findings: Array<{ package: string; installed_version: string; safe_version: string; cve: string; severity: string; summary: string }>;
-    };
-  } | null>(null);
+  const [depResult, setDepResult] = useState<
+    Record<
+      string,
+      {
+        packages_scanned: number;
+        vulnerable_count: number;
+        findings: Array<{
+          package: string;
+          installed_version: string;
+          safe_version: string;
+          cve: string;
+          severity: string;
+          summary: string;
+          remediation_command?: string;
+        }>;
+      }
+    > | null
+  >(null);
+  const [osvEco, setOsvEco] = useState<"npm" | "pypi" | "packagist" | "go">("npm");
   const [osvPkg, setOsvPkg] = useState("lodash");
   const [osvVer, setOsvVer] = useState("4.17.15");
   const [osvResult, setOsvResult] = useState<Record<string, unknown> | null>(null);
@@ -893,11 +913,31 @@ export default function DashboardWorkspace() {
     }
   }
 
+  function handleManifestPreset(nextKind: "npm" | "pypi" | "packagist" | "go") {
+    setManifestKind(nextKind);
+    setDepResult(null);
+    if (nextKind === "npm") {
+      setPkgJsonInput('{\n  "dependencies": {\n    "lodash": "^4.17.15",\n    "axios": "1.5.0"\n  }\n}');
+    } else if (nextKind === "pypi") {
+      setPkgJsonInput("django==4.1.0\nrequests==2.25.0");
+    } else if (nextKind === "packagist") {
+      setPkgJsonInput('{\n  "require": {\n    "laravel/framework": "^10.10.0",\n    "guzzlehttp/guzzle": "^7.5.0"\n  }\n}');
+    } else {
+      setPkgJsonInput("module myapp\n\nrequire (\n\tgolang.org/x/net v0.17.0\n\tgithub.com/gin-gonic/gin v1.8.0\n)");
+    }
+  }
+
   async function handleScanDependencies() {
+    const bodyMap: Record<string, string> = {
+      npm: "package_json_content",
+      pypi: "requirements_txt_content",
+      packagist: "composer_json_content",
+      go: "go_mod_content",
+    };
     const res = await fetch(`${API_BASE}/api/v1/audit/scan-dependencies`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ package_json_content: pkgJsonInput }),
+      body: JSON.stringify({ [bodyMap[manifestKind]]: pkgJsonInput }),
     });
     if (res.ok) setDepResult(await res.json());
   }
@@ -906,7 +946,7 @@ export default function DashboardWorkspace() {
     const res = await fetch(`${API_BASE}/api/v1/intel/osv-package`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ecosystem: "npm", package_name: osvPkg.trim(), version: osvVer.trim() }),
+      body: JSON.stringify({ ecosystem: osvEco, package_name: osvPkg.trim(), version: osvVer.trim() }),
     });
     if (res.ok) setOsvResult(await res.json());
   }
@@ -1470,6 +1510,9 @@ export default function DashboardWorkspace() {
                           : ""}
                         {auditResult.http_telemetry?.authenticated_scan
                           ? ` · Login-Protected Pages Checked (${(auditResult.http_telemetry.protected_routes_checked || []).length || 1})`
+                          : ""}
+                        {auditResult.http_telemetry?.tech_stack?.display_name
+                          ? ` · Detected Stack: ${auditResult.http_telemetry.tech_stack.display_name}${auditResult.http_telemetry.tech_stack.edge_proxy && auditResult.http_telemetry.tech_stack.edge_proxy !== "none" ? ` (${auditResult.http_telemetry.tech_stack.edge_proxy})` : ""}`
                           : ""}
                       </span>
                     </div>
@@ -2156,10 +2199,23 @@ export default function DashboardWorkspace() {
             </div>
 
             <div className="gs-dash-panel">
-              <h2>Check Website Libraries &amp; Outdated Packages</h2>
+              <h2>Check Website Libraries &amp; Outdated Packages (All Stacks)</h2>
               <div className="gs-console-grid">
                 <label className="gs-field">
-                  <span>Software Package Name (e.g. lodash)</span>
+                  <span>Framework Ecosystem</span>
+                  <select
+                    value={osvEco}
+                    onChange={(e) => setOsvEco(e.target.value as "npm" | "pypi" | "packagist" | "go")}
+                    style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                  >
+                    <option value="npm">Node / JavaScript (npm)</option>
+                    <option value="pypi">Python / Django / FastAPI (PyPI)</option>
+                    <option value="packagist">PHP / Laravel / WordPress (Packagist)</option>
+                    <option value="go">Go Modules (Go)</option>
+                  </select>
+                </label>
+                <label className="gs-field">
+                  <span>Software Package Name (e.g. lodash, laravel/framework)</span>
                   <input type="text" value={osvPkg} onChange={(e) => setOsvPkg(e.target.value)} />
                 </label>
                 <label className="gs-field">
@@ -2175,7 +2231,20 @@ export default function DashboardWorkspace() {
               {osvResult && <pre className="gs-code-snippet">{JSON.stringify(osvResult, null, 2)}</pre>}
 
               <label className="gs-field">
-                <span>Paste Website Software List (package.json)</span>
+                <span>Manifest Format (Node, Python, PHP/Laravel, or Go)</span>
+                <select
+                  value={manifestKind}
+                  onChange={(e) => handleManifestPreset(e.target.value as "npm" | "pypi" | "packagist" | "go")}
+                  style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                >
+                  <option value="npm">Node / React / Next.js (package.json)</option>
+                  <option value="pypi">Python / Django / FastAPI (requirements.txt)</option>
+                  <option value="packagist">PHP / Laravel (composer.json)</option>
+                  <option value="go">Go Services (go.mod)</option>
+                </select>
+              </label>
+              <label className="gs-field">
+                <span>Paste Website Software List ({manifestKind === "npm" ? "package.json" : manifestKind === "pypi" ? "requirements.txt" : manifestKind === "packagist" ? "composer.json" : "go.mod"})</span>
                 <textarea value={pkgJsonInput} onChange={(e) => setPkgJsonInput(e.target.value)} />
               </label>
               <div>
@@ -2183,12 +2252,15 @@ export default function DashboardWorkspace() {
                   Check Software List
                 </button>
               </div>
-              {depResult?.npm && (
+              {depResult?.[manifestKind] && (
                 <div className="gs-finding-item">
-                  <h3>{depResult.npm.vulnerable_count} outdated packages found across {depResult.npm.packages_scanned} packages</h3>
-                  {(depResult.npm.findings || []).map((d) => (
+                  <h3>{depResult[manifestKind].vulnerable_count} outdated packages found across {depResult[manifestKind].packages_scanned} packages</h3>
+                  {(depResult[manifestKind].findings || []).map((d) => (
                     <div className="gs-card-row" key={d.package}>
-                      <span>{d.package} ({d.installed_version})</span>
+                      <span>
+                        {d.package} ({d.installed_version})
+                        {d.remediation_command ? ` — ${d.remediation_command}` : ""}
+                      </span>
                       <span className="gs-pill gs-pill-red">Update to {d.safe_version}</span>
                     </div>
                   ))}
