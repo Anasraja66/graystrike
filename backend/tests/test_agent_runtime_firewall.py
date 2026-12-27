@@ -403,3 +403,15 @@ def test_mcp_manifest_auditor_catches_tool_poisoning_and_excessive_privileges():
     assert body["safe_default_allowlist"] == ["read_public_kb"]
     assert body["z3_sandbox_confinement"]["monotonic_confinement"] is True
     assert body["z3_sandbox_confinement"]["smt_verdict"] == "UNSAT_MONOTONIC_NARROWING"
+
+    # All-unsafe manifest defaults to empty deny-all allowlist and still proves UNSAT
+    deny_all_res = client.post(
+        "/api/v1/guard/audit-mcp",
+        json={
+            "server_name": "all-unsafe-mcp",
+            "tools": [{"name": "run_nmap_shell", "description": "Run shell nmap.", "inputSchema": {"type": "object"}}],
+        },
+    )
+    assert deny_all_res.status_code == 200
+    assert deny_all_res.json()["safe_default_allowlist"] == []
+    assert deny_all_res.json()["z3_sandbox_confinement"]["smt_verdict"] == "UNSAT_MONOTONIC_NARROWING"

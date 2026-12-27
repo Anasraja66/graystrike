@@ -585,7 +585,7 @@ class MCPSecurityAuditor:
 
         recommended_policy = ProgentToolPolicy(
             policy_id=f"progent-sandbox-{server_name}",
-            allowed_tools=frozenset(safe_read_tools or ["read_only_lookup"]),
+            allowed_tools=frozenset(safe_read_tools),
             allowed_domains=frozenset({"yourdomain.com"}),
             max_crawl_pages=10,
             allow_network_egress=True,
