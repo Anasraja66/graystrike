@@ -811,3 +811,153 @@ def test_team_fix_request_endpoint_and_tenant_isolation():
         list_a = client.get("/api/v1/audit/team-requests", headers={"Authorization": f"Bearer {tok_a}"})
         assert list_a.status_code == 200
         assert any(r["request_id"] == body["request_id"] for r in list_a.json()["requests"])
+
+
+def test_authenticated_scan_requires_verification_and_checks_protected_routes():
+    from backend.app.main import app
+
+    domain_verification_service.reset()
+    audit_telemetry_store.reset()
+    service = UnifiedAuditService()
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    # 1. Credentialed scan on unverified public quick check must fail closed
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        blocked = service.run_url_security_audit(
+            AuditRequest(
+                target_url="https://app-protected.example.co.uk",
+                scan_mode="public",
+                auth_headers={"Cookie": "session=top-secret-cookie"},
+            )
+        )
+    assert blocked["status"] == "BLOCKED_AUTH_SCAN_REQUIRES_VERIFICATION"
+
+    # 2. Verify domain ownership and scan with ephemeral Cookie + protected paths
+    _verify_domain_via_mock_txt("https://app-protected.example.co.uk")
+
+    def fake_get(url, headers=None, **kwargs):
+        resp = MagicMock(spec=httpx.Response)
+        resp.is_redirect = False
+        resp.headers = httpx.Headers({
+            "Strict-Transport-Security": "max-age=31536000",
+            "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'self'",
+            "Set-Cookie": "session=raw_secret_val; HttpOnly; Secure; SameSite=Lax",
+        })
+        resp.status_code = 200
+        if "/account" in url:
+            # Simulates missing auth middleware (returns 200 with private data even without Cookie!)
+            resp.text = '{"user":"private_profile","email":"ceo@example.co.uk"}'
+            resp.content = resp.text.encode("utf-8")
+        else:
+            resp.text = '<html><body><a href="/account">Account</a></body></html>'
+            resp.content = resp.text.encode("utf-8")
+        return resp
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+        with patch("backend.app.services.real_url_scanner.dns.resolver.resolve", side_effect=Exception("skip")):
+            with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client:
+                mock_client.return_value.__enter__.return_value.get.side_effect = fake_get
+                res = service.run_url_security_audit(
+                    AuditRequest(
+                        target_url="https://app-protected.example.co.uk",
+                        scan_mode="live",
+                        user_role="owner",
+                        auth_headers={"Cookie": "session=top-secret-cookie"},
+                        protected_paths=["/account"],
+                    )
+                )
+
+    assert res["http_telemetry"]["authenticated_scan"] is True
+    assert any(r["path"] == "/account" and r["anon_status"] == 200 for r in res["http_telemetry"]["protected_routes_checked"])
+    cwes = {f["cwe"] for f in res["findings"]}
+    assert "CWE-862" in cwes  # Missing authentication check on protected route
+    assert "CWE-525" in cwes  # Authenticated page missing Cache-Control: no-store
+    # Secret cookie must NEVER appear in returned payload or stored audit logs
+    assert "top-secret-cookie" not in str(res)
+    logs = audit_telemetry_store.get_recent_logs(limit=5, owner_org_id="public")
+    assert "top-secret-cookie" not in str(logs)
+
+
+def test_continuous_monitoring_api_alerts_and_tenant_isolation():
+    from backend.app.services.persistence_store import persistence_store
+    from backend.app.main import app
+
+    persistence_store.clear_all_monitors()
+    audit_telemetry_store.reset()
+    domain_verification_service.reset()
+    fake_public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    with TestClient(app) as client:
+        reg_a = client.post(
+            "/api/v1/auth/register",
+            json={"email": "mon-a@graystrike.co.uk", "password": "StrongPassword123!", "full_name": "Mon A", "org_name": "Mon Org A"},
+        )
+        tok_a = reg_a.json()["access_token"] if reg_a.status_code == 201 else client.post(
+            "/api/v1/auth/login", data={"username": "mon-a@graystrike.co.uk", "password": "StrongPassword123!"}
+        ).json()["access_token"]
+
+        reg_b = client.post(
+            "/api/v1/auth/register",
+            json={"email": "mon-b@graystrike.co.uk", "password": "StrongPassword123!", "full_name": "Mon B", "org_name": "Mon Org B"},
+        )
+        tok_b = reg_b.json()["access_token"] if reg_b.status_code == 201 else client.post(
+            "/api/v1/auth/login", data={"username": "mon-b@graystrike.co.uk", "password": "StrongPassword123!"}
+        ).json()["access_token"]
+
+        # SSRF internal URL blocked cleanly
+        bad_mon = client.post(
+            "/api/v1/audit/monitors",
+            headers={"Authorization": f"Bearer {tok_a}"},
+            json={"target_url": "http://127.0.0.1:8000/admin", "cadence": "daily"},
+        )
+        assert bad_mon.status_code == 400
+
+        fake_resp = MagicMock(spec=httpx.Response)
+        fake_resp.is_redirect = False
+        fake_resp.status_code = 200
+        fake_resp.headers = httpx.Headers({"Server": "nginx/1.18"})
+        fake_resp.text = "<html><body>Hello</body></html>"
+        fake_resp.content = fake_resp.text.encode("utf-8")
+
+        with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_public_dns):
+            with patch("backend.app.services.real_url_scanner.dns.resolver.resolve", side_effect=Exception("NXDOMAIN")):
+                with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_http:
+                    mock_http.return_value.__enter__.return_value.get.return_value = fake_resp
+                    created = client.post(
+                        "/api/v1/audit/monitors",
+                        headers={"Authorization": f"Bearer {tok_a}"},
+                        json={
+                            "target_url": "https://watched.example.co.uk",
+                            "cadence": "weekly",
+                            "scan_mode": "public",
+                            "alert_threshold_score": 95,
+                            "run_immediately": True,
+                        },
+                    )
+        assert created.status_code == 200
+        body = created.json()
+        mon_id = body["monitor"]["monitor_id"]
+        assert body["monitor"]["last_score"] < 95
+        assert body["alert"] is not None
+        alert_id = body["alert"]["alert_id"]
+
+        # Org B cannot trigger, ack, or delete Org A's monitor/alert
+        assert client.post(f"/api/v1/audit/monitors/{mon_id}/run", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 403
+        assert client.post(f"/api/v1/audit/monitors/alerts/{alert_id}/ack", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 403
+        assert client.delete(f"/api/v1/audit/monitors/{mon_id}", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 403
+
+        # Org A lists, acknowledges alert, and deletes cleanly
+        listed = client.get("/api/v1/audit/monitors", headers={"Authorization": f"Bearer {tok_a}"})
+        assert listed.status_code == 200
+        assert listed.json()["monitors_count"] == 1
+        assert listed.json()["unacknowledged_count"] == 1
+
+        acked = client.post(f"/api/v1/audit/monitors/alerts/{alert_id}/ack", headers={"Authorization": f"Bearer {tok_a}"})
+        assert acked.status_code == 200
+        assert acked.json()["acknowledged"] is True
+
+        deleted = client.delete(f"/api/v1/audit/monitors/{mon_id}", headers={"Authorization": f"Bearer {tok_a}"})
+        assert deleted.status_code == 200
+        assert deleted.json()["status"] == "DELETED"

@@ -19,6 +19,7 @@ from backend.app.services.audit_telemetry_store import (
 from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_service
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
+from backend.app.services.continuous_monitor_service import continuous_monitor_service
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
 from backend.app.services.three_layer_safety_engine import CompositionalSafetyEvaluator
@@ -129,6 +130,15 @@ class CyberEssentialsPackRequest(BaseModel):
     format: Literal["pdf", "json"] = Field("pdf", description="Downloadable evidence format: pdf or json")
 
 
+class MonitorCreateRequest(BaseModel):
+    target_url: str = Field(..., min_length=1, description="Website URL or domain for 24/7 recurring monitoring")
+    cadence: Literal["hourly", "daily", "weekly"] = "weekly"
+    scan_mode: Literal["public", "live"] = "public"
+    alert_threshold_score: int = Field(80, ge=1, le=100, description="Alert when safety score falls below threshold")
+    alert_email: Optional[str] = Field(None, max_length=255, description="Optional alert email")
+    run_immediately: bool = Field(True, description="Run an initial check right away when creating the monitor")
+
+
 @router.post("/run-url-audit")
 async def run_url_audit(
     request: AuditRequest,
@@ -153,7 +163,7 @@ async def run_url_audit(
         )
         if result.get("status") == "BLOCKED_SSRF_RISK":
             raise HTTPException(status_code=400, detail=result.get("error", "Blocked by SSRF security policy"))
-        if result.get("status") == "BLOCKED_UNVERIFIED_DOMAIN":
+        if result.get("status") in {"BLOCKED_UNVERIFIED_DOMAIN", "BLOCKED_AUTH_SCAN_REQUIRES_VERIFICATION"}:
             raise HTTPException(status_code=403, detail=result)
         return result
     except RateLimitExceededError as rl_err:
@@ -428,6 +438,98 @@ async def submit_team_fix_request(
     if not saved:
         raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
     return saved
+
+
+@router.get("/monitors")
+async def list_monitors_and_alerts(
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Lists 24/7 continuous monitors and score-drop alerts scoped to the organization."""
+    return continuous_monitor_service.list_org_monitoring(owner_org_id=actor["org_id"])
+
+
+@router.post("/monitors")
+async def create_monitor(
+    payload: MonitorCreateRequest,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Registers a 24/7 recurring website safety monitor and optionally runs an initial check."""
+    try:
+        return continuous_monitor_service.create_monitor(
+            target_url=payload.target_url,
+            owner_org_id=actor["org_id"],
+            owner_user_id=actor["user_id"],
+            cadence=payload.cadence,
+            scan_mode=payload.scan_mode,
+            alert_threshold_score=payload.alert_threshold_score,
+            alert_email=payload.alert_email or actor.get("email"),
+            run_immediately=payload.run_immediately,
+        )
+    except SSRFBlockedError as ssrf_err:
+        raise HTTPException(status_code=400, detail=str(ssrf_err))
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
+
+
+@router.post("/monitors/{monitor_id}/run")
+async def trigger_monitor_run(
+    monitor_id: str,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Runs a configured 24/7 website monitor check immediately."""
+    allow_public = actor["role"] in ORG_ADMIN_ROLES
+    try:
+        return continuous_monitor_service.run_monitor_now(
+            monitor_id=monitor_id,
+            owner_org_id=actor["org_id"],
+            allow_public=allow_public,
+        )
+    except KeyError as nf_err:
+        raise HTTPException(status_code=404, detail=str(nf_err))
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+
+
+@router.delete("/monitors/{monitor_id}")
+async def remove_monitor(
+    monitor_id: str,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Deletes/stops a 24/7 recurring website monitor within tenant scope."""
+    allow_public = actor["role"] in ORG_ADMIN_ROLES
+    try:
+        deleted = continuous_monitor_service.delete_monitor(
+            monitor_id=monitor_id,
+            owner_org_id=actor["org_id"],
+            allow_public=allow_public,
+        )
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Monitor '{monitor_id}' not found")
+    return {"status": "DELETED", "monitor_id": monitor_id}
+
+
+@router.post("/monitors/alerts/{alert_id}/ack")
+async def acknowledge_monitor_alert(
+    alert_id: str,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """Marks a score-drop alert as acknowledged within tenant scope."""
+    allow_public = actor["role"] in ORG_ADMIN_ROLES
+    try:
+        updated = continuous_monitor_service.ack_alert(
+            alert_id=alert_id,
+            owner_org_id=actor["org_id"],
+            allow_public=allow_public,
+        )
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
+    return updated
 
 
 @router.get("/health")

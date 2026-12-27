@@ -139,9 +139,43 @@ type AuditResult = {
       ssl_expires_in_days?: number;
       ssl_valid?: boolean;
     } | null;
+    authenticated_scan?: boolean;
+    protected_routes_checked?: Array<{
+      path: string;
+      auth_status: number;
+      anon_status: number;
+      cache_safe: boolean;
+    }>;
   };
   domain_verification?: { verified?: boolean; method?: string };
   findings: AuditFinding[];
+};
+
+type MonitorRecord = {
+  monitor_id: string;
+  target_url: string;
+  target_domain: string;
+  cadence: "hourly" | "daily" | "weekly";
+  scan_mode: string;
+  alert_threshold_score: number;
+  alert_email?: string | null;
+  last_run_at?: number | null;
+  next_run_at?: number | null;
+  last_score?: number | null;
+  last_status?: string;
+};
+
+type MonitorAlertRecord = {
+  alert_id: string;
+  monitor_id: string;
+  target_domain: string;
+  previous_score?: number | null;
+  current_score: number;
+  score_delta: number;
+  severity: string;
+  message: string;
+  acknowledged: boolean;
+  created_at: number;
 };
 
 type TeamFixTicket = {
@@ -176,12 +210,16 @@ export default function DashboardWorkspace() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
 
-  // Overview / URL Scan state
+  // Overview / URL Scan state (including optional Login-Protected Scan)
   const [scanUrl, setScanUrl] = useState("https://elixlumi.com");
   const [scanLoading, setScanLoading] = useState(false);
   const [scanStatusMsg, setScanStatusMsg] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [authScanOpen, setAuthScanOpen] = useState(false);
+  const [authHeaderType, setAuthHeaderType] = useState<"cookie" | "authorization" | "x-api-key">("cookie");
+  const [authHeaderValue, setAuthHeaderValue] = useState("");
+  const [authProtectedPaths, setAuthProtectedPaths] = useState("/dashboard, /account, /api/profile");
   const [challenge, setChallenge] = useState<{
     domain: string;
     normalized_url: string;
@@ -295,6 +333,16 @@ export default function DashboardWorkspace() {
   const [teamTicketResult, setTeamTicketResult] = useState<TeamFixTicket | null>(null);
   const [teamError, setTeamError] = useState("");
 
+  // 24/7 Continuous Monitoring & Alerts state
+  const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
+  const [monitorAlerts, setMonitorAlerts] = useState<MonitorAlertRecord[]>([]);
+  const [unackAlertsCount, setUnackAlertsCount] = useState(0);
+  const [monCadence, setMonCadence] = useState<"hourly" | "daily" | "weekly">("weekly");
+  const [monThreshold, setMonThreshold] = useState(80);
+  const [monEmail, setMonEmail] = useState("");
+  const [monLoading, setMonLoading] = useState(false);
+  const [monMsg, setMonMsg] = useState("");
+
   const handleSignOut = useCallback(() => {
     if (typeof window !== "undefined") {
       window.sessionStorage.removeItem(TOKEN_KEY);
@@ -327,6 +375,15 @@ export default function DashboardWorkspace() {
         const trData = await trRes.json();
         setTeamRequests(Array.isArray(trData.requests) ? trData.requests : []);
       }
+      const monRes = await fetch(`${API_BASE}/api/v1/audit/monitors`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (monRes.ok) {
+        const monData = await monRes.json();
+        setMonitors(Array.isArray(monData.monitors) ? monData.monitors : []);
+        setMonitorAlerts(Array.isArray(monData.alerts) ? monData.alerts : []);
+        setUnackAlertsCount(Number(monData.unacknowledged_count || 0));
+      }
     } finally {
       setLogsLoading(false);
     }
@@ -336,17 +393,29 @@ export default function DashboardWorkspace() {
     const clean = (urlOverride ?? scanUrl).trim();
     if (!clean) return;
     const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+    const hasAuthSecret = authScanOpen && authHeaderValue.trim().length > 0 && mode !== "demo";
+    const effectiveMode = hasAuthSecret ? "live" : mode;
+    const parsedPaths = hasAuthSecret
+      ? authProtectedPaths
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : undefined;
+
     setScanUrl(normalized);
     setScanLoading(true);
     setChallenge(null);
     setTeamTicketResult(null);
     setTeamError("");
     setScanStatusMsg(
-      mode === "demo"
-        ? "Running sandbox security audit..."
-        : mode === "public"
-          ? "Running zero-DNS Quick Public Health Check..."
-          : "Checking domain ownership & running verified deep scan...",
+      effectiveMode === "demo"
+        ? "Running sample preview..."
+        : hasAuthSecret
+          ? "Verifying ownership & checking login-protected pages safely..."
+          : effectiveMode === "public"
+            ? "Checking public website headers, SSL lock, and email spoofing posture..."
+            : "Checking domain ownership & running Full Site Scan...",
     );
 
     const activeToken = tokenOverride ?? token;
@@ -363,7 +432,13 @@ export default function DashboardWorkspace() {
           environment: "ci_cd_sandbox",
           user_role: user?.role || "owner",
           auto_remediate: true,
-          scan_mode: mode,
+          scan_mode: effectiveMode,
+          ...(hasAuthSecret
+            ? {
+                auth_headers: { [authHeaderType]: authHeaderValue.trim() },
+                protected_paths: parsedPaths,
+              }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -371,12 +446,18 @@ export default function DashboardWorkspace() {
       if (res.status === 403 && blocked?.status === "BLOCKED_UNVERIFIED_DOMAIN") {
         setAuditResult(null);
         setChallenge(blocked.challenge);
-        setScanStatusMsg(`Verify ownership of ${blocked.target_domain} for live checks, or run Sandbox Demo.`);
+        setScanStatusMsg(`Confirm you own ${blocked.target_domain} to run Full Site / Login-Protected Scan, or click Check Website.`);
         return;
       }
       if (!res.ok) {
+        const msg =
+          typeof data?.detail === "string"
+            ? data.detail
+            : typeof data?.detail?.error === "string"
+              ? data.detail.error
+              : "Scan could not complete.";
         setAuditResult(null);
-        setScanStatusMsg(typeof data?.detail === "string" ? data.detail : "Scan could not complete.");
+        setScanStatusMsg(msg);
         return;
       }
       if (typeof data?.status === "string" && data.status.startsWith("BLOCKED_")) {
@@ -393,7 +474,7 @@ export default function DashboardWorkspace() {
     } finally {
       setScanLoading(false);
     }
-  }, [loadLogs, scanUrl, token, user?.org_name, user?.role]);
+  }, [authHeaderType, authHeaderValue, authProtectedPaths, authScanOpen, loadLogs, scanUrl, token, user?.org_name, user?.role]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -421,6 +502,7 @@ export default function DashboardWorkspace() {
           if (r.ok) {
             const me = (await r.json()) as AuthUser;
             setUser(me);
+            setMonEmail((prev) => prev || me.email || "");
             window.sessionStorage.setItem(USER_KEY, JSON.stringify(me));
           }
         })
@@ -818,6 +900,90 @@ export default function DashboardWorkspace() {
     }
   }
 
+  async function handleCreateMonitor(targetOverride?: string) {
+    if (!token) return;
+    const target = (targetOverride || scanUrl).trim();
+    if (!target) return;
+    setMonLoading(true);
+    setMonMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/monitors`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          target_url: /^https?:\/\//i.test(target) ? target : `https://${target}`,
+          cadence: monCadence,
+          scan_mode: "public",
+          alert_threshold_score: Number(monThreshold) || 80,
+          alert_email: (monEmail || user?.email || "").trim() || undefined,
+          run_immediately: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: "Could not start 24/7 monitor." }));
+      if (!res.ok) {
+        setMonMsg(typeof data?.detail === "string" ? data.detail : "Could not enable monitoring.");
+        return;
+      }
+      const mon = data.monitor as MonitorRecord;
+      setMonMsg(`24/7 Monitoring active for ${mon.target_domain} (${mon.cadence}) — latest score: ${mon.last_score ?? "-"}/100.`);
+      setScanStatusMsg(`24/7 Monitoring turned ON for ${mon.target_domain}.`);
+      await loadLogs(token);
+    } finally {
+      setMonLoading(false);
+    }
+  }
+
+  async function handleRunMonitorNow(monitorId: string) {
+    if (!token) return;
+    setMonLoading(true);
+    setMonMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/monitors/${monitorId}/run`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.monitor) {
+        setMonMsg(`Checked ${data.monitor.target_domain}: Score ${data.monitor.last_score ?? "-"}/100.`);
+        await loadLogs(token);
+      }
+    } finally {
+      setMonLoading(false);
+    }
+  }
+
+  async function handleDeleteMonitor(monitorId: string) {
+    if (!token) return;
+    setMonLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/monitors/${monitorId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setMonMsg("Stopped monitoring cleanly.");
+        await loadLogs(token);
+      }
+    } finally {
+      setMonLoading(false);
+    }
+  }
+
+  async function handleAckAlert(alertId: string) {
+    if (!token) return;
+    const res = await fetch(`${API_BASE}/api/v1/audit/monitors/alerts/${alertId}/ack`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      setMonitorAlerts((prev) => prev.map((a) => (a.alert_id === alertId ? { ...a, acknowledged: true } : a)));
+      setUnackAlertsCount((c) => Math.max(0, c - 1));
+    }
+  }
+
   if (hydrated && !token) {
     return (
       <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "var(--bg-sand)", padding: "24px" }}>
@@ -926,8 +1092,14 @@ export default function DashboardWorkspace() {
             <strong>{logs.length}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Live Risk Alerts</span>
-            <strong>Active 24/7</strong>
+            <span>24/7 Monitoring</span>
+            <strong>
+              {monitors.length > 0
+                ? unackAlertsCount > 0
+                  ? `${monitors.length} Watched · ${unackAlertsCount} Alert`
+                  : `${monitors.length} Sites Watched`
+                : "Ready · 24/7"}
+            </strong>
           </div>
         </div>
 
@@ -957,6 +1129,66 @@ export default function DashboardWorkspace() {
                 </button>
               </div>
             </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`gs-btn gs-btn-sm ${authScanOpen ? "gs-btn-primary" : "gs-btn-light-outline"}`}
+                onClick={() => setAuthScanOpen((v) => !v)}
+              >
+                <Lock size={14} aria-hidden="true" />
+                {authScanOpen ? "Hide Login-Protected Scan Options" : "Include Login-Protected Pages (Optional)"}
+              </button>
+              <span style={{ fontSize: "12.5px", color: "var(--ink-muted)" }}>
+                Scan pages behind a login screen safely (session key is used once in memory and never saved).
+              </span>
+            </div>
+
+            {authScanOpen && (
+              <div className="gs-finding-item" style={{ background: "var(--bg-sand)" }}>
+                <div className="gs-finding-head">
+                  <h3>Check Pages Behind Your Website Login</h3>
+                  <span className="gs-pill gs-pill-amber">Verified Domain Required · Never Saved</span>
+                </div>
+                <div className="gs-console-grid" style={{ marginTop: "8px" }}>
+                  <label className="gs-field">
+                    <span>Login Credential Type</span>
+                    <select
+                      value={authHeaderType}
+                      onChange={(e) => setAuthHeaderType(e.target.value as "cookie" | "authorization" | "x-api-key")}
+                      style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                    >
+                      <option value="cookie">Session Cookie (Cookie)</option>
+                      <option value="authorization">Bearer Token (Authorization)</option>
+                      <option value="x-api-key">API Key (X-API-Key)</option>
+                    </select>
+                  </label>
+                  <label className="gs-field">
+                    <span>Temporary Session Cookie / Token (Used Once Only)</span>
+                    <input
+                      type="password"
+                      value={authHeaderValue}
+                      onChange={(e) => setAuthHeaderValue(e.target.value)}
+                      placeholder={authHeaderType === "cookie" ? "session=abc123..." : authHeaderType === "authorization" ? "Bearer eyJ..." : "sk_test_..."}
+                    />
+                  </label>
+                  <label className="gs-field">
+                    <span>Protected Pages to Check (Comma Separated)</span>
+                    <input
+                      type="text"
+                      value={authProtectedPaths}
+                      onChange={(e) => setAuthProtectedPaths(e.target.value)}
+                      placeholder="/dashboard, /account, /api/profile"
+                    />
+                  </label>
+                </div>
+                <div className="gs-action-row" style={{ marginTop: "8px" }}>
+                  <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("live")}>
+                    Verify &amp; Scan Protected Pages
+                  </button>
+                </div>
+              </div>
+            )}
 
             {scanStatusMsg && <p className="gs-feedback gs-feedback-ok">{scanStatusMsg}</p>}
 
@@ -1199,12 +1431,26 @@ export default function DashboardWorkspace() {
                         {auditResult.http_telemetry?.tls_telemetry?.tls_version
                           ? ` · HTTPS Lock Valid (${auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "90+"} days left)`
                           : ""}
+                        {auditResult.http_telemetry?.authenticated_scan
+                          ? ` · Login-Protected Pages Checked (${(auditResult.http_telemetry.protected_routes_checked || []).length || 1})`
+                          : ""}
                       </span>
                     </div>
                   </div>
                   <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
                       {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
+                    </button>
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      disabled={monLoading}
+                      onClick={() => {
+                        void handleCreateMonitor(auditResult.target_url);
+                        setActiveTab("intel");
+                      }}
+                    >
+                      Monitor 24/7
                     </button>
                     <button
                       type="button"
@@ -1693,9 +1939,103 @@ export default function DashboardWorkspace() {
           </div>
         )}
 
-        {/* TAB 5: LIVE RISK ALERTS */}
+        {/* TAB 5: 24/7 MONITORING & LIVE RISK ALERTS */}
         {activeTab === "intel" && (
           <div style={{ display: "grid", gap: "18px" }}>
+            <div className="gs-dash-panel">
+              <h2>24/7 Automatic Website Monitoring &amp; Score-Drop Alerts</h2>
+              <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
+                GrayStrike automatically checks your website on a schedule and raises an alert whenever your safety score drops or new gaps appear.
+              </p>
+              <div className="gs-console-grid">
+                <label className="gs-field">
+                  <span>Website URL to Watch 24/7</span>
+                  <input type="text" value={scanUrl} onChange={(e) => setScanUrl(e.target.value)} placeholder="https://yourdomain.co.uk" />
+                </label>
+                <label className="gs-field">
+                  <span>Check Schedule</span>
+                  <select
+                    value={monCadence}
+                    onChange={(e) => setMonCadence(e.target.value as "hourly" | "daily" | "weekly")}
+                    style={{ height: "44px", borderRadius: "10px", border: "1.5px solid var(--border-subtle)", padding: "0 12px", background: "#fff" }}
+                  >
+                    <option value="weekly">Weekly Automatic Check</option>
+                    <option value="daily">Daily Automatic Check</option>
+                    <option value="hourly">Hourly Automatic Check</option>
+                  </select>
+                </label>
+                <label className="gs-field">
+                  <span>Alert Me If Score Drops Below</span>
+                  <input type="number" min={1} max={100} value={monThreshold} onChange={(e) => setMonThreshold(Number(e.target.value || 80))} />
+                </label>
+                <label className="gs-field">
+                  <span>Alert Email</span>
+                  <input type="email" value={monEmail} onChange={(e) => setMonEmail(e.target.value)} placeholder="owner@company.co.uk" />
+                </label>
+              </div>
+              <div className="gs-action-row">
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={monLoading} onClick={() => handleCreateMonitor()}>
+                  {monLoading ? "Saving Monitor..." : "Turn On 24/7 Monitoring"}
+                </button>
+              </div>
+              {monMsg && <p className="gs-feedback gs-feedback-ok">{monMsg}</p>}
+
+              {monitorAlerts.length > 0 && (
+                <div style={{ display: "grid", gap: "8px", marginTop: "4px" }}>
+                  {monitorAlerts.map((alert) => (
+                    <div
+                      className="gs-finding-item"
+                      key={alert.alert_id}
+                      style={{ background: alert.acknowledged ? "#fff" : "var(--amber-soft)" }}
+                    >
+                      <div className="gs-finding-head">
+                        <span className={`gs-pill ${alert.severity === "HIGH" ? "gs-pill-red" : "gs-pill-amber"}`}>
+                          {alert.target_domain} · Score {alert.current_score}/100
+                        </span>
+                        {!alert.acknowledged ? (
+                          <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleAckAlert(alert.alert_id)}>
+                            Mark Read
+                          </button>
+                        ) : (
+                          <span className="gs-pill gs-pill-green">Acknowledged</span>
+                        )}
+                      </div>
+                      <p>{alert.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {monitors.length > 0 && (
+                <div style={{ display: "grid", gap: "8px", marginTop: "4px" }}>
+                  {monitors.map((mon) => (
+                    <div className="gs-finding-item" key={mon.monitor_id}>
+                      <div className="gs-finding-head">
+                        <span className="gs-pill gs-pill-green">
+                          {mon.target_domain} · {mon.cadence.toUpperCase()}
+                        </span>
+                        <span className={`gs-pill ${mon.last_status === "BELOW_TARGET" ? "gs-pill-amber" : "gs-pill-green"}`}>
+                          {mon.last_score !== null && mon.last_score !== undefined ? `Score ${mon.last_score}/100` : "Scheduled"}
+                        </span>
+                      </div>
+                      <p>
+                        Target minimum score: <strong>{mon.alert_threshold_score}/100</strong>
+                        {mon.next_run_at ? ` · Next scheduled check: ${new Date(mon.next_run_at * 1000).toLocaleString()}` : ""}
+                      </p>
+                      <div className="gs-action-row" style={{ marginTop: "6px" }}>
+                        <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={monLoading} onClick={() => handleRunMonitorNow(mon.monitor_id)}>
+                          Run Check Now
+                        </button>
+                        <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={monLoading} onClick={() => handleDeleteMonitor(mon.monitor_id)}>
+                          Stop Monitoring
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="gs-dash-panel">
               <h2>Check Global Software Security Alerts</h2>
               <div className="gs-action-row">

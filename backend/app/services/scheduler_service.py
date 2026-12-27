@@ -9,6 +9,11 @@ from app.core.database import AsyncSessionLocal
 from app.models.models import Project, Scan, ScanStatus, Domain, OrganizationMember
 from app.worker.tasks import _run_scan_async
 
+try:
+    from backend.app.services.continuous_monitor_service import continuous_monitor_service
+except ImportError:  # pragma: no cover
+    from app.services.continuous_monitor_service import continuous_monitor_service
+
 
 class ScanScheduler:
     @staticmethod
@@ -63,10 +68,11 @@ class ScanScheduler:
 
 
 async def start_scheduler_background_loop():
-    """Background loop that checks for due recurring scans every 60 seconds."""
+    """Background loop that checks for due recurring scans and 24/7 website monitors every 60 seconds."""
     while True:
         try:
             await ScanScheduler.run_due_scans()
+            await continuous_monitor_service.run_due_monitors()
         except Exception as e:
             print(f"[Scheduler Loop Error] {e}")
         await asyncio.sleep(60)

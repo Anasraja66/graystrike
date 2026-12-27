@@ -156,6 +156,7 @@ class RealURLScanner:
         target_url: str,
         auth_headers: Optional[Dict[str, str]] = None,
         include_sensitive_probes: bool = True,
+        protected_paths: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Inspects the target URL safely and returns real observed HTTP evidence + findings.
@@ -170,7 +171,10 @@ class RealURLScanner:
 
         response: Optional[httpx.Response] = None
         cors_probe_headers: Dict[str, str] = {}
+        auth_cors_headers: Dict[str, str] = {}
         bounded_html_body = ""
+        auth_route_findings: List[Dict[str, Any]] = []
+        protected_routes_checked: List[Dict[str, Any]] = []
 
         base_headers = {
             "User-Agent": "GrayStrike-Security-Auditor/1.0 (+non-destructive-passive-audit)",
@@ -198,13 +202,19 @@ class RealURLScanner:
             if response is None:
                 raise ValueError(f"Exceeded maximum redirect limit ({self.MAX_REDIRECTS}) for {target_url}")
 
-            # Non-destructive CORS reflection check (unauthenticated probe so credentials aren't mixed)
+            # Non-destructive CORS reflection check (unauthenticated probe + optional authenticated credential reflection check)
             try:
                 cors_resp = client.get(
                     current_url,
                     headers={**base_headers, "Origin": self.UNTRUSTED_CORS_ORIGIN},
                 )
                 cors_probe_headers = {k.lower(): v for k, v in cors_resp.headers.items()}
+                if safe_auth and urllib.parse.urlparse(current_url).hostname == initial_host:
+                    auth_cors_resp = client.get(
+                        current_url,
+                        headers={**base_headers, **safe_auth, "Origin": self.UNTRUSTED_CORS_ORIGIN},
+                    )
+                    auth_cors_headers = {k.lower(): v for k, v in auth_cors_resp.headers.items()}
             except Exception:
                 cors_probe_headers = {k.lower(): v for k, v in response.headers.items()}
 
@@ -228,6 +238,17 @@ class RealURLScanner:
                     except Exception:
                         break
 
+                if safe_auth:
+                    auth_route_findings, protected_routes_checked = self._inspect_protected_paths(
+                        client=client,
+                        current_url=current_url,
+                        initial_host=initial_host,
+                        base_headers=base_headers,
+                        safe_auth=safe_auth,
+                        html_body=bounded_html_body,
+                        explicit_paths=protected_paths or [],
+                    )
+
         resp_headers = {k.lower(): v for k, v in response.headers.items()}
         final_parsed = urllib.parse.urlparse(current_url)
         is_https = final_parsed.scheme == "https"
@@ -243,9 +264,11 @@ class RealURLScanner:
             status_code=response.status_code,
             resp_headers=resp_headers,
             raw_set_cookies=response.headers.get_list("set-cookie"),
-            cors_headers=cors_probe_headers,
+            cors_headers=auth_cors_headers or cors_probe_headers,
             exposed_artifacts=exposed_artifacts,
+            authenticated_cors=bool(auth_cors_headers),
         )
+        findings.extend(auth_route_findings)
         email_finding = self._check_email_spoofing_posture(initial_host)
         if email_finding:
             findings.append(email_finding)
@@ -258,9 +281,15 @@ class RealURLScanner:
         if tls_finding:
             findings.append(tls_finding)
 
+        safe_response_headers = {
+            k: ("<REDACTED>" if k.lower() in {"set-cookie", "authorization", "cookie", "x-api-key"} else v)
+            for k, v in dict(response.headers).items()
+        }
+
         return {
             "scan_mode": "LIVE_HTTP_EASM_INSPECTION" if include_sensitive_probes else "PUBLIC_QUICK_HEALTH_CHECK",
             "authenticated_scan": bool(safe_auth),
+            "protected_routes_checked": protected_routes_checked,
             "validated_target": validation.normalized_url,
             "final_url": current_url,
             "resolved_ips": validation.resolved_ips,
@@ -268,11 +297,120 @@ class RealURLScanner:
             "http_status": response.status_code,
             "is_https": is_https,
             "tls_telemetry": tls_info,
-            "response_headers": dict(response.headers),
+            "response_headers": safe_response_headers,
             "discovered_endpoints": discovered_endpoints,
             "findings": findings,
             "scan_duration_seconds": round(time.time() - t_start, 3),
         }
+
+    def _inspect_protected_paths(
+        self,
+        client: httpx.Client,
+        current_url: str,
+        initial_host: str,
+        base_headers: Dict[str, str],
+        safe_auth: Dict[str, str],
+        html_body: str,
+        explicit_paths: List[str],
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Inspects up to 5 authenticated routes without sending credentials cross-origin."""
+        parsed_base = urllib.parse.urlparse(current_url)
+        origin_root = f"{parsed_base.scheme}://{parsed_base.netloc}"
+        candidate_urls: List[str] = []
+        seen: set = set()
+
+        for raw_path in explicit_paths:
+            cleaned = str(raw_path or "").strip()
+            if not cleaned:
+                continue
+            joined = urllib.parse.urljoin(origin_root + "/", cleaned.lstrip("/")) if "://" not in cleaned else cleaned
+            parsed_cand = urllib.parse.urlparse(joined)
+            if (parsed_cand.hostname or "").lower().rstrip(".") != initial_host:
+                continue
+            norm = f"{parsed_cand.scheme}://{parsed_cand.netloc}{parsed_cand.path or '/'}"
+            if norm not in seen:
+                seen.add(norm)
+                candidate_urls.append(norm)
+
+        sensitive_hints = ("/api/", "/admin", "/dashboard", "/account", "/settings", "/billing", "/profile")
+        for url in self._extract_passive_endpoints(current_url, html_body):
+            if any(h in url.lower() for h in sensitive_hints) and url not in seen:
+                seen.add(url)
+                candidate_urls.append(url)
+            if len(candidate_urls) >= 5:
+                break
+
+        candidate_urls = candidate_urls[:5]
+        findings: List[Dict[str, Any]] = []
+        route_summaries: List[Dict[str, Any]] = []
+        reported_cwes: set = set()
+
+        for route_url in candidate_urls:
+            try:
+                SSRFGuard.validate_url(route_url, resolve_dns=False)
+                route_host = (urllib.parse.urlparse(route_url).hostname or "").lower().rstrip(".")
+                if route_host != initial_host:
+                    continue
+                auth_resp = client.get(route_url, headers={**base_headers, **safe_auth})
+                anon_resp = client.get(route_url, headers=base_headers)
+            except Exception:
+                continue
+
+            auth_cc = str(auth_resp.headers.get("cache-control", "")).lower()
+            cache_safe = "no-store" in auth_cc or auth_resp.status_code != 200
+            route_summaries.append({
+                "path": urllib.parse.urlparse(route_url).path or "/",
+                "auth_status": auth_resp.status_code,
+                "anon_status": anon_resp.status_code,
+                "cache_safe": cache_safe,
+            })
+
+            if auth_resp.status_code == 200 and anon_resp.status_code == 200 and "CWE-862" not in reported_cwes:
+                anon_text = SSRFGuard.extract_bounded_text(anon_resp, max_bytes=32_768).lower()
+                is_login_screen = "sign in" in anon_text or 'type="password"' in anon_text
+                if not is_login_screen:
+                    reported_cwes.add("CWE-862")
+                    findings.append({
+                        "cwe": "CWE-862",
+                        "title": f"Protected Route Returned HTTP 200 Without Login ({urllib.parse.urlparse(route_url).path or '/'})",
+                        "severity": "HIGH",
+                        "cvss": 7.5,
+                        "location": route_url,
+                        "confidence": "HIGH",
+                        "reproduction_steps": [
+                            f"Request {route_url} with authenticated session credentials (HTTP {auth_resp.status_code})",
+                            f"Repeat request to {route_url} without credentials (observed HTTP {anon_resp.status_code})",
+                        ],
+                        "evidence": {
+                            "request": f"GET {route_url} (authenticated vs anonymous)",
+                            "response_status": anon_resp.status_code,
+                            "observed_header": f"Authenticated={auth_resp.status_code}; Unauthenticated={anon_resp.status_code} (no redirect or 401/403 gate)",
+                        },
+                        "recommended_fix": "Require valid session/JWT verification middleware on protected API & dashboard routes (return 401/302 when unauthenticated).",
+                    })
+
+            if auth_resp.status_code == 200 and "no-store" not in auth_cc and "CWE-525" not in reported_cwes:
+                reported_cwes.add("CWE-525")
+                findings.append({
+                    "cwe": "CWE-525",
+                    "title": "Authenticated Response Missing Cache-Control: no-store",
+                    "severity": "MEDIUM",
+                    "cvss": 4.8,
+                    "location": route_url,
+                    "confidence": "HIGH",
+                    "reproduction_steps": [
+                        f"Send authenticated GET request to {route_url}",
+                        f"Inspect Cache-Control header (observed: {auth_cc or '<MISSING>'})",
+                    ],
+                    "evidence": {
+                        "request": f"GET {route_url} (authenticated)",
+                        "response_status": auth_resp.status_code,
+                        "observed_header": f"Cache-Control: {auth_cc or '<MISSING>'}",
+                    },
+                    "recommended_fix": "res.setHeader('Cache-Control', 'no-store, private'); // Prevent browser/proxy caching of logged-in pages",
+                })
+
+        return findings, route_summaries
 
     def _extract_passive_endpoints(self, base_url: str, html_body: str) -> List[str]:
         """Passively extracts unique same-origin links and form actions from HTML."""
@@ -315,6 +453,7 @@ class RealURLScanner:
         raw_set_cookies: List[str],
         cors_headers: Dict[str, str],
         exposed_artifacts: Optional[List[Dict[str, Any]]] = None,
+        authenticated_cors: bool = False,
     ) -> List[Dict[str, Any]]:
         """Derives strictly evidence-backed findings from observed HTTP responses."""
         findings: List[Dict[str, Any]] = []
@@ -353,8 +492,8 @@ class RealURLScanner:
             findings.append({
                 "cwe": "CWE-942",
                 "title": "Overly Permissive CORS Policy (Untrusted Origin Reflection / Wildcard)",
-                "severity": "HIGH" if (cors_reflected and acac == "true") else "MEDIUM",
-                "cvss": 8.1 if (cors_reflected and acac == "true") else 5.4,
+                "severity": "CRITICAL" if (authenticated_cors and cors_reflected and acac == "true") else ("HIGH" if (cors_reflected and acac == "true") else "MEDIUM"),
+                "cvss": 8.6 if (authenticated_cors and cors_reflected and acac == "true") else (8.1 if (cors_reflected and acac == "true") else 5.4),
                 "location": current_url,
                 "confidence": "HIGH",
                 "reproduction_steps": [

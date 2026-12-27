@@ -43,6 +43,7 @@ class AuditRequest(BaseModel):
     scan_mode: Literal["live", "public", "demo"] = "live"
     require_verified_domain: bool = True
     auth_headers: Optional[Dict[str, str]] = None
+    protected_paths: Optional[List[str]] = None
     package_json_content: Optional[str] = None
     requirements_txt_content: Optional[str] = None
 
@@ -118,8 +119,18 @@ class UnifiedAuditService:
             }
 
         # ---------------------------------------------------------
-        # Step 2.5: Domain Ownership Verification Gate (Live Mode)
+        # Step 2.5: Domain Ownership Verification Gate (Live Mode & Authenticated Scans)
         # ---------------------------------------------------------
+        if request.auth_headers and request.scan_mode != "live":
+            return {
+                "status": "BLOCKED_AUTH_SCAN_REQUIRES_VERIFICATION",
+                "layer": "DomainOwnershipGate",
+                "error": "Login-protected scanning is permitted only in Verified Full Site Scan mode after confirming domain ownership.",
+                "target_url": url,
+                "target_domain": domain,
+                "timestamp": time.time(),
+            }
+
         domain_verif_status: Dict[str, Any]
         if request.scan_mode == "live":
             if request.require_verified_domain and not domain_verification_service.is_verified(domain):
@@ -199,7 +210,12 @@ class UnifiedAuditService:
         else:
             scan_mode_label = "LIVE_HTTP_EASM_INSPECTION"
             try:
-                live_scan = self.url_scanner.scan_target(url, auth_headers=request.auth_headers, include_sensitive_probes=True)
+                live_scan = self.url_scanner.scan_target(
+                    url,
+                    auth_headers=request.auth_headers,
+                    include_sensitive_probes=True,
+                    protected_paths=request.protected_paths,
+                )
             except SSRFBlockedError as redirect_ssrf:
                 return {
                     "status": "BLOCKED_SSRF_RISK",
@@ -223,6 +239,7 @@ class UnifiedAuditService:
             http_telemetry = {
                 "final_url": live_scan["final_url"],
                 "authenticated_scan": live_scan.get("authenticated_scan", False),
+                "protected_routes_checked": live_scan.get("protected_routes_checked", []),
                 "resolved_ips": live_scan["resolved_ips"],
                 "redirect_chain": live_scan["redirect_chain"],
                 "http_status": live_scan["http_status"],
@@ -535,6 +552,16 @@ class UnifiedAuditService:
                 "SSL certificate expiry or legacy TLS risk",
                 "Visitors could face browser security warnings or weak TLS encryption.",
                 "ssl_protocols TLSv1.2 TLSv1.3;  # Renew certificate via certbot / Cloudflare",
+            ),
+            "CWE-862": (
+                "Protected dashboard or API pages accessible without login",
+                "Internal pages or API routes answered normally without checking login credentials.",
+                "app.use('/api/private', requireAuthMiddleware); // Return 401/302 when signed out",
+            ),
+            "CWE-525": (
+                "Logged-in pages allow shared browser caching",
+                "Private account content may remain stored in browser or proxy caches after sign-out.",
+                "res.setHeader('Cache-Control', 'no-store, private');",
             ),
         }
         plain_title, business_impact, copy_fix = mapping.get(

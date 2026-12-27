@@ -71,16 +71,28 @@ describe("GrayStrike Next.js App", () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ logs: [], requests: [], email: "owner@company.co.uk", org_name: "Test Co", role: "owner" }),
+      json: async () => ({
+        logs: [],
+        requests: [],
+        monitors: [],
+        alerts: [],
+        unacknowledged_count: 0,
+        email: "owner@company.co.uk",
+        org_name: "Test Co",
+        role: "owner",
+      }),
     } as Response);
     vi.stubGlobal("fetch", fetchMock);
 
     render(<DashboardWorkspace />);
     expect(screen.getByRole("tab", { name: /Business Owner \(No Code\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Include Login-Protected Pages/i })).toBeInTheDocument();
     const devTab = screen.getByRole("tab", { name: /Developer \(GitHub & Server\)/i });
     expect(devTab).toBeInTheDocument();
     fireEvent.click(devTab);
     expect(screen.getByText(/GitHub Auto-Fix Pull Request/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Live Risk Alerts/i }));
+    expect(screen.getByRole("heading", { name: /24\/7 Automatic Website Monitoring/i })).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 

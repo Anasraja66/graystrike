@@ -85,6 +85,44 @@ class TeamRemediationRow(Base):
     payload_json = Column(Text, nullable=False)
 
 
+class MonitorRow(Base):
+    __tablename__ = "gs_monitors"
+
+    monitor_id = Column(String(64), primary_key=True)
+    owner_org_id = Column(String(128), index=True, nullable=False)
+    owner_user_id = Column(String(128), nullable=True)
+    target_url = Column(String(512), nullable=False)
+    target_domain = Column(String(255), nullable=False)
+    cadence = Column(String(32), default="weekly", nullable=False)
+    scan_mode = Column(String(32), default="public", nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    alert_threshold_score = Column(Integer, default=80, nullable=False)
+    alert_email = Column(String(255), nullable=True)
+    last_run_at = Column(Float, nullable=True)
+    next_run_at = Column(Float, index=True, nullable=True)
+    last_score = Column(Integer, nullable=True)
+    last_audit_id = Column(String(64), nullable=True)
+    created_at = Column(Float, index=True, nullable=False)
+    payload_json = Column(Text, nullable=False)
+
+
+class MonitorAlertRow(Base):
+    __tablename__ = "gs_monitor_alerts"
+
+    alert_id = Column(String(64), primary_key=True)
+    monitor_id = Column(String(64), index=True, nullable=False)
+    owner_org_id = Column(String(128), index=True, nullable=False)
+    target_domain = Column(String(255), nullable=False)
+    previous_score = Column(Integer, nullable=True)
+    current_score = Column(Integer, nullable=False)
+    score_delta = Column(Integer, default=0, nullable=False)
+    severity = Column(String(32), default="MEDIUM", nullable=False)
+    message = Column(String(512), nullable=False)
+    acknowledged = Column(Boolean, default=False, nullable=False)
+    created_at = Column(Float, index=True, nullable=False)
+    payload_json = Column(Text, nullable=False)
+
+
 class PersistenceStore:
     """Thread-safe persistent store for domains, audit trails, and edge shields."""
 
@@ -317,6 +355,127 @@ class PersistenceStore:
     def clear_all_team_requests(self) -> None:
         with self._lock, self.SessionLocal() as db:
             db.execute(delete(TeamRemediationRow))
+            db.commit()
+
+    # ---------------------------------------------------------
+    # 24/7 Continuous Website Monitors & Score-Drop Alerts
+    # ---------------------------------------------------------
+    def upsert_monitor(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock, self.SessionLocal() as db:
+            row = MonitorRow(
+                monitor_id=record["monitor_id"],
+                owner_org_id=record["owner_org_id"],
+                owner_user_id=record.get("owner_user_id"),
+                target_url=record["target_url"],
+                target_domain=record["target_domain"],
+                cadence=record.get("cadence", "weekly"),
+                scan_mode=record.get("scan_mode", "public"),
+                enabled=bool(record.get("enabled", True)),
+                alert_threshold_score=int(record.get("alert_threshold_score", 80)),
+                alert_email=record.get("alert_email"),
+                last_run_at=record.get("last_run_at"),
+                next_run_at=record.get("next_run_at"),
+                last_score=record.get("last_score"),
+                last_audit_id=record.get("last_audit_id"),
+                created_at=float(record.get("created_at", time.time())),
+                payload_json=json.dumps(record),
+            )
+            db.merge(row)
+            db.commit()
+            return record
+
+    def get_monitor(self, monitor_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MonitorRow, monitor_id)
+            return json.loads(row.payload_json) if row else None
+
+    def list_monitors(
+        self,
+        owner_org_id: Optional[str] = None,
+        only_due_before: Optional[float] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 100))
+        with self._lock, self.SessionLocal() as db:
+            query = db.query(MonitorRow)
+            if owner_org_id is not None:
+                query = query.filter(MonitorRow.owner_org_id == owner_org_id)
+            if only_due_before is not None:
+                query = query.filter(
+                    MonitorRow.enabled.is_(True),
+                    MonitorRow.next_run_at.isnot(None),
+                    MonitorRow.next_run_at <= float(only_due_before),
+                )
+            rows = query.order_by(desc(MonitorRow.created_at)).limit(safe_limit).all()
+            return [json.loads(r.payload_json) for r in rows]
+
+    def delete_monitor(self, monitor_id: str, owner_org_id: str, allow_public: bool = False) -> bool:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MonitorRow, monitor_id)
+            if not row:
+                return False
+            allowed = {owner_org_id}
+            if allow_public:
+                allowed.add("public")
+            if row.owner_org_id not in allowed:
+                raise PermissionError("Monitor belongs to a different organization.")
+            db.delete(row)
+            db.commit()
+            return True
+
+    def save_monitor_alert(self, alert_record: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock, self.SessionLocal() as db:
+            row = MonitorAlertRow(
+                alert_id=alert_record["alert_id"],
+                monitor_id=alert_record["monitor_id"],
+                owner_org_id=alert_record["owner_org_id"],
+                target_domain=alert_record["target_domain"],
+                previous_score=alert_record.get("previous_score"),
+                current_score=int(alert_record.get("current_score", 0)),
+                score_delta=int(alert_record.get("score_delta", 0)),
+                severity=alert_record.get("severity", "MEDIUM"),
+                message=alert_record["message"],
+                acknowledged=bool(alert_record.get("acknowledged", False)),
+                created_at=float(alert_record.get("created_at", time.time())),
+                payload_json=json.dumps(alert_record),
+            )
+            db.merge(row)
+            db.commit()
+            return alert_record
+
+    def list_monitor_alerts(self, owner_org_id: str, limit: int = 30) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 100))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(MonitorAlertRow)
+                .filter(MonitorAlertRow.owner_org_id == owner_org_id)
+                .order_by(desc(MonitorAlertRow.created_at))
+                .limit(safe_limit)
+                .all()
+            )
+            return [json.loads(r.payload_json) for r in rows]
+
+    def ack_monitor_alert(self, alert_id: str, owner_org_id: str, allow_public: bool = False) -> Optional[Dict[str, Any]]:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MonitorAlertRow, alert_id)
+            if not row:
+                return None
+            allowed = {owner_org_id}
+            if allow_public:
+                allowed.add("public")
+            if row.owner_org_id not in allowed:
+                raise PermissionError("Alert belongs to a different organization.")
+            payload = json.loads(row.payload_json)
+            payload["acknowledged"] = True
+            row.acknowledged = True
+            row.payload_json = json.dumps(payload)
+            db.commit()
+            return payload
+
+    def clear_all_monitors(self) -> None:
+        with self._lock, self.SessionLocal() as db:
+            db.execute(delete(MonitorAlertRow))
+            db.execute(delete(MonitorRow))
             db.commit()
 
 
