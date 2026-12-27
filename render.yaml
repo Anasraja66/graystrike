@@ -13,4 +13,19 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: ALLOWED_ORIGINS
-        value: https://graystrikes.lovable.app,https://graystrike-risk.lovable.app,http://localhost:5174
+        value: https://graystrike.co.uk,https://www.graystrike.co.uk,http://localhost:3000
+
+  - type: web
+    name: graystrike-web
+    runtime: docker
+    dockerContext: ./web
+    dockerfilePath: ./docker/Dockerfile.frontend
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_INTERNAL_URL
+        fromService:
+          type: web
+          name: graystrike-api
+          property: hostport

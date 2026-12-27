@@ -4,9 +4,16 @@ WORKDIR /app
 
 RUN corepack enable
 
-COPY package.json bun.lock* pnpm-lock.yaml* ./
-RUN npm install
+COPY package.json pnpm-lock.yaml* ./
+RUN pnpm install --no-frozen-lockfile
 
 COPY . .
 
-EXPOSE 5174
+ARG API_INTERNAL_URL=http://api:8000
+ENV API_INTERNAL_URL=${API_INTERNAL_URL}
+
+RUN pnpm build
+
+EXPOSE 3000
+
+CMD ["pnpm", "start"]

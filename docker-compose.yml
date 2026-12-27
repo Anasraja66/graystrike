@@ -1,10 +1,7 @@
-version: "3.9"
-
 services:
-  # PostgreSQL Database
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: apt_postgres
+    container_name: graystrike_postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-aptuser}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aptpassword}
@@ -19,10 +16,9 @@ services:
       timeout: 5s
       retries: 5
 
-  # Redis (Queue + Cache)
   redis:
     image: redis:7-alpine
-    container_name: apt_redis
+    container_name: graystrike_redis
     ports:
       - "6379:6379"
     healthcheck:
@@ -31,69 +27,43 @@ services:
       timeout: 5s
       retries: 5
 
-  # FastAPI Backend
   api:
     build:
-      context: ./backend
-      dockerfile: ../docker/Dockerfile.backend
-    container_name: apt_api
+      context: .
+      dockerfile: Dockerfile
+    container_name: graystrike_api
     ports:
       - "8000:8000"
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
+      - GRAYSTRIKE_STATE_DB_URL=postgresql+psycopg2://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
       - REDIS_URL=redis://redis:6379/0
-      - SECRET_KEY=${SECRET_KEY:-supersecretkey_change_in_production}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ENVIRONMENT=development
-    volumes:
-      - ./backend:/app
+      - SECRET_KEY=${SECRET_KEY:-change_this_to_a_long_random_secret_in_production}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - DEBUG=${DEBUG:-false}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
+      - CLOUDFLARE_ZONE_ID=${CLOUDFLARE_ZONE_ID:-}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
-  # Celery Worker (Background Jobs)
-  worker:
-    build:
-      context: ./backend
-      dockerfile: ../docker/Dockerfile.backend
-    container_name: apt_worker
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-aptuser}:${POSTGRES_PASSWORD:-aptpassword}@postgres:5432/${POSTGRES_DB:-aptdb}
-      - REDIS_URL=redis://redis:6379/0
-      - SECRET_KEY=${SECRET_KEY:-supersecretkey_change_in_production}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ENVIRONMENT=development
-    volumes:
-      - ./backend:/app
-      - ./ai_engine:/ai_engine
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    command: celery -A app.worker.celery_app worker --loglevel=info
-
-  # GrayStrike Web UI (TanStack Start / Vite)
   frontend:
     build:
       context: ./web
       dockerfile: ../docker/Dockerfile.frontend
+      args:
+        API_INTERNAL_URL: http://api:8000
     container_name: graystrike_web
     ports:
-      - "5174:5174"
+      - "3000:3000"
     environment:
-      - VITE_API_BASE_URL=http://localhost:8000
-    volumes:
-      - ./web:/app
-      - /app/node_modules
+      - API_INTERNAL_URL=http://api:8000
+      - NODE_ENV=production
     depends_on:
       - api
-    command: pnpm run dev --host 0.0.0.0 --port 5174
 
 volumes:
   postgres_data:

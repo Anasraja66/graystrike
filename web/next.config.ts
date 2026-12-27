@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
-const apiTarget = (process.env.API_INTERNAL_URL || "http://127.0.0.1:8001").replace(/\/$/, "");
+const rawApiTarget = (process.env.API_INTERNAL_URL || "http://127.0.0.1:8001").trim().replace(/\/$/, "");
+const apiTarget = /^https?:\/\//i.test(rawApiTarget) ? rawApiTarget : `http://${rawApiTarget}`;
 
 const nextConfig: NextConfig = {
   images: {
