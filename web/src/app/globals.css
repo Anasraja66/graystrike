@@ -684,7 +684,14 @@ a {
    TRUSTED PARTNER SCROLLING LOGO MARQUEE
    ========================================================= */
 .gs-partners-section {
-  padding: 6px 0 30px;
+  padding: 12px 0 36px;
+}
+
+.gs-partners-band {
+  background: #f5faf7;
+  border: 1px solid #dfece7;
+  border-radius: 20px;
+  padding: 20px 0 24px;
   overflow: hidden;
 }
 
@@ -692,8 +699,16 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
+  padding: 0 28px;
   margin-bottom: 18px;
+}
+
+.gs-partners-rule {
+  flex: 1;
+  max-width: 140px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #cfe2da, transparent);
 }
 
 .gs-partners-dot {
@@ -711,6 +726,7 @@ a {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--teal-deep);
+  white-space: nowrap;
 }
 
 .gs-partners-marquee {
@@ -720,15 +736,15 @@ a {
   -webkit-mask-image: linear-gradient(
     to right,
     transparent,
-    #000 10%,
-    #000 90%,
+    #000 8%,
+    #000 92%,
     transparent
   );
   mask-image: linear-gradient(
     to right,
     transparent,
-    #000 10%,
-    #000 90%,
+    #000 8%,
+    #000 92%,
     transparent
   );
 }
@@ -736,7 +752,7 @@ a {
 .gs-partners-track {
   display: flex;
   width: max-content;
-  animation: gs-partners-scroll 26s linear infinite;
+  animation: gs-partners-scroll 28s linear infinite;
 }
 
 .gs-partners-marquee:hover .gs-partners-track {
@@ -746,61 +762,42 @@ a {
 .gs-partners-group {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding-right: 18px;
+  gap: 56px;
+  padding-right: 56px;
 }
 
-.gs-partner-pill {
+.gs-partner-item {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 74px;
-  min-width: 164px;
-  padding: 10px 24px;
-  border-radius: 16px;
-  background: #ffffff;
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 8px 22px rgba(4, 57, 51, 0.05);
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  height: 62px;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
 }
 
-.gs-partner-pill:hover {
+.gs-partner-item:hover {
   transform: translateY(-2px);
-  border-color: var(--emerald);
-  box-shadow: 0 12px 26px rgba(4, 57, 51, 0.1);
 }
 
-.gs-partner-media {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 52px;
-  min-width: 108px;
-}
-
-.gs-partner-media img {
-  max-height: 48px;
-  max-width: 120px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+.gs-partner-logo {
   display: block;
+  object-fit: contain;
 }
 
-.gs-partner-media-dark {
-  width: 52px;
-  min-width: 52px;
-  height: 52px;
+.gs-partner-logo-brand {
+  height: 56px;
+  width: auto;
+  max-width: 160px;
+  mix-blend-mode: multiply;
+}
+
+.gs-partner-logo-emblem {
+  width: 48px;
+  height: 48px;
   border-radius: 12px;
-  background: #0a201d;
-  border: 1px solid rgba(0, 235, 110, 0.28);
-}
-
-.gs-partner-media-dark img {
-  width: 32px;
-  height: 32px;
-  max-width: 32px;
-  max-height: 32px;
+  object-fit: cover;
+  border: 1px solid rgba(4, 57, 51, 0.14);
+  box-shadow: 0 6px 14px rgba(4, 57, 51, 0.12);
 }
 
 @keyframes gs-partners-scroll {
@@ -809,6 +806,26 @@ a {
   }
   to {
     transform: translateX(-50%);
+  }
+}
+
+@media (max-width: 640px) {
+  .gs-partners-band {
+    padding: 18px 14px 20px;
+  }
+
+  .gs-partners-group {
+    gap: 36px;
+    padding-right: 36px;
+  }
+
+  .gs-partner-logo-brand {
+    height: 46px;
+  }
+
+  .gs-partner-logo-emblem {
+    width: 42px;
+    height: 42px;
   }
 }
 
