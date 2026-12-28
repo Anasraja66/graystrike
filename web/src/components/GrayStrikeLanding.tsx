@@ -136,16 +136,19 @@ const useCases = [
     badge: "UK Businesses & Founders",
     title: "Clear answers in plain English",
     body: "See your 0–100 website safety score in 30 seconds, block threats in one click on Cloudflare or Nginx, and export Cyber Essentials PDF evidence for clients.",
+    bg: "/images/usecase-business.jpg",
   },
   {
     badge: "AI Chatbots & Automations",
     title: "Stop bot hijacks in under 1 ms",
     body: "Issue a workspace API key and guard every customer chat message, n8n workflow, or Zapier webhook against hidden prompt attacks and data leaks.",
+    bg: "/images/usecase-chatbot.jpg",
   },
   {
     badge: "Developers & Security Teams",
     title: "Verified fixes & Safe MCP tools",
     body: "Review double-checked Pull Requests before anything reaches main, connect Claude/Cursor via Safe MCP, and audit third-party agent plugins before installing.",
+    bg: "/images/usecase-dev.jpg",
   },
 ];
 
@@ -577,32 +580,19 @@ export default function GrayStrikeLanding() {
             </p>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))",
-              gap: "18px",
-              marginBottom: "42px",
-            }}
-          >
+          <div className="gs-usecase-grid">
             {useCases.map((uc) => (
-              <article
-                key={uc.title}
-                style={{
-                  background: "#ffffff",
-                  border: "1px solid #d9e7df",
-                  borderRadius: "20px",
-                  padding: "24px",
-                  display: "grid",
-                  gap: "10px",
-                  alignContent: "start",
-                }}
-              >
-                <span className="gs-pill gs-pill-green" style={{ width: "fit-content" }}>
+              <article className="gs-usecase-card" key={uc.title}>
+                <div
+                  className="gs-card-bg"
+                  style={{ backgroundImage: `url(${uc.bg})` }}
+                  aria-hidden="true"
+                />
+                <span className="gs-pill gs-pill-emerald-dark" style={{ width: "fit-content" }}>
                   {uc.badge}
                 </span>
-                <h3 style={{ margin: 0, fontSize: "20px", color: "#0a2a1d" }}>{uc.title}</h3>
-                <p style={{ margin: 0, fontSize: "15px", lineHeight: 1.6, color: "#435a4f" }}>{uc.body}</p>
+                <h3>{uc.title}</h3>
+                <p>{uc.body}</p>
               </article>
             ))}
           </div>
