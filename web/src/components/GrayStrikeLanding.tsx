@@ -427,45 +427,39 @@ export default function GrayStrikeLanding() {
 
       {/* Scrolling Trusted Partner Logos Strip */}
       <section className="gs-partners-section" aria-label="Your Trusted Partner">
+        <div className="gs-partners-glow" aria-hidden="true" />
         <div className="gs-container">
-          <div className="gs-partners-band">
-            <div className="gs-partners-head">
-              <span className="gs-partners-rule" aria-hidden="true" />
-              <span className="gs-partners-dot" aria-hidden="true" />
-              <p className="gs-partners-label">Your Trusted Partner</p>
-              <span className="gs-partners-rule" aria-hidden="true" />
-            </div>
+          <p className="gs-partners-label">Your Trusted Partner</p>
+        </div>
 
-            <div className="gs-partners-marquee">
-              <div className="gs-partners-track">
-                {[0, 1].map((dupIdx) => (
-                  <div
-                    className="gs-partners-group"
-                    key={dupIdx}
-                    aria-hidden={dupIdx === 1 ? "true" : undefined}
-                  >
-                    {[0, 1].map((repeatIdx) =>
-                      trustedPartners.map((partner, idx) => (
-                        <div
-                          className="gs-partner-item"
-                          key={`${dupIdx}-${repeatIdx}-${idx}-${partner.name}`}
-                        >
-                          <img
-                            className={
-                              partner.darkBadge
-                                ? "gs-partner-logo gs-partner-logo-emblem"
-                                : "gs-partner-logo gs-partner-logo-brand"
-                            }
-                            src={partner.src}
-                            alt={dupIdx === 0 && repeatIdx === 0 ? partner.alt : ""}
-                          />
-                        </div>
-                      )),
-                    )}
-                  </div>
-                ))}
+        <div className="gs-partners-marquee">
+          <div className="gs-partners-track">
+            {[0, 1].map((dupIdx) => (
+              <div
+                className="gs-partners-group"
+                key={dupIdx}
+                aria-hidden={dupIdx === 1 ? "true" : undefined}
+              >
+                {[0, 1].map((repeatIdx) =>
+                  trustedPartners.map((partner, idx) => (
+                    <div
+                      className="gs-partner-item"
+                      key={`${dupIdx}-${repeatIdx}-${idx}-${partner.name}`}
+                    >
+                      <img
+                        className={
+                          partner.darkBadge
+                            ? "gs-partner-logo gs-partner-logo-darkblend"
+                            : "gs-partner-logo gs-partner-logo-whitemono"
+                        }
+                        src={partner.src}
+                        alt={dupIdx === 0 && repeatIdx === 0 ? partner.alt : ""}
+                      />
+                    </div>
+                  )),
+                )}
               </div>
-            </div>
+            ))}
           </div>
         </div>
       </section>
