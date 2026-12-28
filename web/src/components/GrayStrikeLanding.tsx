@@ -19,6 +19,33 @@ const TOKEN_STORAGE_KEY = "gs_access_token";
 const PENDING_URL_KEY = "gs_pending_scan_url";
 const PENDING_MODE_KEY = "gs_pending_scan_mode";
 
+const trustedPartners = [
+  {
+    name: "Elix Lumi",
+    src: "/images/partners/elix-lumi.png",
+    alt: "Elix Lumi Perfume trusted partner logo",
+    darkBadge: false,
+  },
+  {
+    name: "Partner Security Emblem",
+    src: "/images/partners/partner-3.png",
+    alt: "Protected enterprise partner emblem",
+    darkBadge: true,
+  },
+  {
+    name: "myinvestin",
+    src: "/images/partners/myinvestin.jpg",
+    alt: "myinvestin Property Platform trusted partner logo",
+    darkBadge: false,
+  },
+  {
+    name: "Partner Cyber Crest",
+    src: "/images/partners/partner-4.png",
+    alt: "Protected automation partner crest",
+    darkBadge: true,
+  },
+];
+
 const featureCards = [
   {
     title: "Complete Website Health Check",
@@ -394,6 +421,46 @@ export default function GrayStrikeLanding() {
                 <span>Sign in to open your full security workspace</span>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Scrolling Trusted Partner Logos Strip */}
+      <section className="gs-partners-section" aria-label="Your Trusted Partner">
+        <div className="gs-container">
+          <div className="gs-partners-head">
+            <span className="gs-partners-dot" aria-hidden="true" />
+            <p className="gs-partners-label">Your Trusted Partner</p>
+          </div>
+        </div>
+        <div className="gs-partners-marquee">
+          <div className="gs-partners-track">
+            {[0, 1].map((dupIdx) => (
+              <div
+                className="gs-partners-group"
+                key={dupIdx}
+                aria-hidden={dupIdx === 1 ? "true" : undefined}
+              >
+                {[0, 1].map((repeatIdx) =>
+                  trustedPartners.map((partner, idx) => (
+                    <div
+                      className="gs-partner-pill"
+                      key={`${dupIdx}-${repeatIdx}-${idx}-${partner.name}`}
+                    >
+                      <div
+                        className={
+                          partner.darkBadge
+                            ? "gs-partner-media gs-partner-media-dark"
+                            : "gs-partner-media"
+                        }
+                      >
+                        <img src={partner.src} alt={dupIdx === 0 && repeatIdx === 0 ? partner.alt : ""} />
+                      </div>
+                    </div>
+                  )),
+                )}
+              </div>
+            ))}
           </div>
         </div>
       </section>

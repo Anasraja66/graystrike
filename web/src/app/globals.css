@@ -681,6 +681,144 @@ a {
 }
 
 /* =========================================================
+   TRUSTED PARTNER SCROLLING LOGO MARQUEE
+   ========================================================= */
+.gs-partners-section {
+  padding: 6px 0 30px;
+  overflow: hidden;
+}
+
+.gs-partners-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.gs-partners-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--emerald);
+  box-shadow: 0 0 0 4px rgba(0, 235, 110, 0.16);
+}
+
+.gs-partners-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--teal-deep);
+}
+
+.gs-partners-marquee {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 10%,
+    #000 90%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 10%,
+    #000 90%,
+    transparent
+  );
+}
+
+.gs-partners-track {
+  display: flex;
+  width: max-content;
+  animation: gs-partners-scroll 26s linear infinite;
+}
+
+.gs-partners-marquee:hover .gs-partners-track {
+  animation-play-state: paused;
+}
+
+.gs-partners-group {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-right: 18px;
+}
+
+.gs-partner-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 74px;
+  min-width: 164px;
+  padding: 10px 24px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 22px rgba(4, 57, 51, 0.05);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.gs-partner-pill:hover {
+  transform: translateY(-2px);
+  border-color: var(--emerald);
+  box-shadow: 0 12px 26px rgba(4, 57, 51, 0.1);
+}
+
+.gs-partner-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  min-width: 108px;
+}
+
+.gs-partner-media img {
+  max-height: 48px;
+  max-width: 120px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.gs-partner-media-dark {
+  width: 52px;
+  min-width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #0a201d;
+  border: 1px solid rgba(0, 235, 110, 0.28);
+}
+
+.gs-partner-media-dark img {
+  width: 32px;
+  height: 32px;
+  max-width: 32px;
+  max-height: 32px;
+}
+
+@keyframes gs-partners-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-partners-track {
+    animation: none;
+  }
+}
+
+/* =========================================================
    REDESIGNED SECOND CARD: LIVE CYBER DEFENSE VISUAL FLOW
    ========================================================= */
 .gs-defense-section {

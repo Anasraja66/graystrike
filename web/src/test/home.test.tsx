@@ -26,6 +26,9 @@ describe("GrayStrike Next.js App", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Check My Site/i })).toBeInTheDocument();
     expect(screen.getByAltText(/security score dashboard on laptop/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your Trusted Partner/i)).toBeInTheDocument();
+    expect(screen.getByAltText(/Elix Lumi Perfume trusted partner logo/i)).toBeInTheDocument();
+    expect(screen.getByAltText(/myinvestin Property Platform trusted partner logo/i)).toBeInTheDocument();
     expect(screen.getByAltText(/dark-web attack probes with GrayStrike protection/i)).toBeInTheDocument();
     expect(screen.getByText(/Complete Website Health Check/i)).toBeInTheDocument();
     expect(screen.getByText(/Cyber Essentials Audit Packs/i)).toBeInTheDocument();
