@@ -58,6 +58,18 @@ class OtpResendRequest(BaseModel):
     purpose: str = "login"
 
 
+class GoogleAuthRequest(BaseModel):
+    id_token: str
+
+
+class GoogleConfigResponse(BaseModel):
+    enabled: bool
+    apiKey: str
+    authDomain: str
+    projectId: str
+    appId: str
+
+
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str

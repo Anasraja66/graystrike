@@ -1,0 +1,2 @@
+allowBuilds:
+  '@firebase/util': false

@@ -51,6 +51,10 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
       - CLOUDFLARE_ZONE_ID=${CLOUDFLARE_ZONE_ID:-}
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-graystrike-abe86}
+      - FIREBASE_API_KEY=${FIREBASE_API_KEY:-}
+      - FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-graystrike-abe86.firebaseapp.com}
+      - FIREBASE_APP_ID=${FIREBASE_APP_ID:-}
     depends_on:
       postgres:
         condition: service_healthy

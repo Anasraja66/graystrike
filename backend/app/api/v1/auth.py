@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, s
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+import os
 import secrets
 import hashlib
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, decode_token
 from app.models.models import User, Organization, OrganizationMember, UserRole, ApiKey
 from app.schemas.auth import (
+    GoogleAuthRequest,
+    GoogleConfigResponse,
     OtpChallengeResponse,
     OtpResendRequest,
     OtpVerifyRequest,
@@ -24,6 +27,7 @@ from app.schemas.auth import (
 )
 from backend.app.services.audit_telemetry_store import RateLimitExceededError, SlidingWindowRateLimiter
 from backend.app.services.email_notifier import send_auth_otp_email
+from app.services.firebase_auth import get_firebase_public_config, verify_firebase_id_token
 from backend.app.services.persistence_store import persistence_store
 
 router = APIRouter()
@@ -287,6 +291,69 @@ async def otp_resend(data: OtpResendRequest, request: Request, db: AsyncSession 
             else f"New code queued for {user.email} ({mail_res.get('reason')})."
         ),
     )
+
+
+@router.get("/google/config", response_model=GoogleConfigResponse)
+async def google_auth_config():
+    """Returns non-secret Firebase Web SDK config for browser Google Sign-In."""
+    return GoogleConfigResponse(**get_firebase_public_config())
+
+
+@router.post("/google", response_model=TokenResponse)
+async def login_with_google(
+    data: GoogleAuthRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Verifies a Firebase Google ID token cryptographically, ensures the user
+    and workspace exist in PostgreSQL, and issues GrayStrike JWT tokens.
+    """
+    _enforce_auth_rate_limit(request, "google_oauth")
+    try:
+        claims = await verify_firebase_id_token(data.id_token)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Google Sign-In verification failed: {exc}",
+        ) from exc
+
+    clean_email = claims["email"]
+    result = await db.execute(select(User).where(User.email == clean_email))
+    user = result.scalar_one_or_none()
+    owner_email = os.getenv("GRAYSTRIKE_OWNER_EMAIL", "").strip().lower()
+
+    if user:
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="Account has been suspended by administrator.")
+        changed = False
+        if not user.is_verified:
+            user.is_verified = True
+            changed = True
+        if owner_email and clean_email == owner_email and not user.is_superadmin:
+            user.is_superadmin = True
+            changed = True
+        if changed:
+            await db.commit()
+    else:
+        domain_part = clean_email.split("@")[-1] if "@" in clean_email else "My Workspace"
+        org_label = (
+            "GrayStrike Platform"
+            if (owner_email and clean_email == owner_email)
+            else (domain_part.split(".")[0].capitalize() + " Workspace")
+        )
+        reg_payload = UserRegister(
+            email=clean_email,
+            password=secrets.token_urlsafe(24),
+            full_name=claims.get("full_name") or clean_email.split("@")[0],
+            org_name=org_label,
+        )
+        user = await _create_user_and_org(reg_payload, verified=True, db=db)
+        if owner_email and clean_email == owner_email:
+            user.is_superadmin = True
+            await db.commit()
+
+    return await _issue_token_for_user(user, db)
 
 
 @router.get("/me", response_model=UserResponse)

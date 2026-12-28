@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@firebase/app": "^0.16.8",
+    "@firebase/auth": "^1.13.13",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
     "react": "^19.3.1",

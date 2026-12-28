@@ -76,6 +76,7 @@ describe("GrayStrike Next.js App", () => {
 
     render(<AuthSplitView initialMode="signup" />);
     expect(screen.getByRole("heading", { name: /Create your account/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Continue with Google/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
     expect(screen.getByText(/Encrypted Auth/i)).toBeInTheDocument();
 

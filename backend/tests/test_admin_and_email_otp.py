@@ -190,3 +190,34 @@ def test_owner_admin_rbac_tickets_users_and_activity():
                 json={"email": reg_email, "password": "StrongPassword123!"},
             )
             assert blocked_login.status_code == 403
+
+
+def test_firebase_google_auth_config_and_token_verification():
+    cfg_res = client.get("/api/v1/auth/google/config")
+    assert cfg_res.status_code == 200
+    assert cfg_res.json()["projectId"]
+
+    bad_res = client.post("/api/v1/auth/google", json={"id_token": "not-a-valid-jwt"})
+    assert bad_res.status_code == 401
+
+    google_email = f"guser-{uuid.uuid4().hex[:8]}@company.co.uk"
+
+    async def fake_verify(id_token: str, expected_project_id=None):
+        assert id_token == "valid-firebase-id-token"
+        return {
+            "uid": "firebase-uid-123",
+            "email": google_email,
+            "full_name": "Google Founder",
+            "picture": None,
+        }
+
+    with (
+        patch("app.api.v1.auth.verify_firebase_id_token", side_effect=fake_verify),
+        patch("backend.app.api.v1.auth.verify_firebase_id_token", side_effect=fake_verify),
+    ):
+        g_res = client.post("/api/v1/auth/google", json={"id_token": "valid-firebase-id-token"})
+        assert g_res.status_code == 200
+        body = g_res.json()
+        assert body["access_token"]
+        assert body["user"]["email"] == google_email
+        assert body["user"]["is_superadmin"] is False
