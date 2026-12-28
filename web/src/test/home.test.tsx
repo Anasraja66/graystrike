@@ -54,17 +54,22 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.queryByText(/Confirm Ownership/i)).not.toBeInTheDocument();
   });
 
-  it("renders Pennylane split-screen signup & 2-step email OTP verification forms", async () => {
+  it("renders Pennylane split-screen signup with manual password + confirm password validation", async () => {
+    pushMock.mockReset();
+    window.sessionStorage.clear();
+
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      status: 200,
+      status: 201,
       json: async () => ({
-        status: "OTP_SENT",
-        requires_otp: true,
-        email: "founder@company.co.uk",
-        purpose: "signup",
-        email_sent: true,
-        message: "A 6-digit verification code has been sent to founder@company.co.uk.",
+        access_token: "test-jwt-token",
+        user: {
+          id: "user-1",
+          email: "founder@company.co.uk",
+          full_name: "Anas",
+          org_name: "GrayStrike",
+          is_superadmin: false,
+        },
       }),
     } as Response);
     vi.stubGlobal("fetch", fetchMock);
@@ -72,18 +77,23 @@ describe("GrayStrike Next.js App", () => {
     render(<AuthSplitView initialMode="signup" />);
     expect(screen.getByRole("heading", { name: /Create your account/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
-    expect(screen.getByText(/Email 2FA Login/i)).toBeInTheDocument();
+    expect(screen.getByText(/Encrypted Auth/i)).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText(/Anas Raja/i), { target: { value: "Anas" } });
     fireEvent.change(screen.getByPlaceholderText(/Anas Technology Ltd/i), { target: { value: "GrayStrike" } });
     fireEvent.change(screen.getByPlaceholderText(/name@company\.co\.uk/i), { target: { value: "founder@company.co.uk" } });
     fireEvent.change(screen.getByPlaceholderText(/••••••••/), { target: { value: "StrongPass123!" } });
+    fireEvent.change(screen.getByPlaceholderText(/Re-enter password/i), { target: { value: "DifferentPass123!" } });
     fireEvent.click(screen.getByRole("button", { name: /Create my account/i }));
 
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: /Check your email for the 6-digit code/i })).toBeInTheDocument(),
-    );
-    expect(screen.getByRole("button", { name: /Verify Code & Sign In/i })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Passwords do not match/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByPlaceholderText(/Re-enter password/i), { target: { value: "StrongPass123!" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create my account/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(pushMock).toHaveBeenCalledWith("/dashboard");
   });
 
   it("renders Owner Admin Console tickets, users, and platform overview cleanly", async () => {
