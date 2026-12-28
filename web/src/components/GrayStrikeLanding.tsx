@@ -425,41 +425,38 @@ export default function GrayStrikeLanding() {
         </div>
       </section>
 
-      {/* Scrolling Trusted Partner Logos Strip */}
+      {/* Scrolling Trusted Partner Logos Strip (Pennylane Pure-White Layout) */}
       <section className="gs-partners-section" aria-label="Your Trusted Partner">
-        <div className="gs-partners-glow" aria-hidden="true" />
         <div className="gs-container">
-          <p className="gs-partners-label">Your Trusted Partner</p>
-        </div>
-
-        <div className="gs-partners-marquee">
-          <div className="gs-partners-track">
-            {[0, 1].map((dupIdx) => (
-              <div
-                className="gs-partners-group"
-                key={dupIdx}
-                aria-hidden={dupIdx === 1 ? "true" : undefined}
-              >
-                {[0, 1].map((repeatIdx) =>
-                  trustedPartners.map((partner, idx) => (
-                    <div
-                      className="gs-partner-item"
-                      key={`${dupIdx}-${repeatIdx}-${idx}-${partner.name}`}
-                    >
-                      <img
-                        className={
-                          partner.darkBadge
-                            ? "gs-partner-logo gs-partner-logo-darkblend"
-                            : "gs-partner-logo gs-partner-logo-whitemono"
-                        }
-                        src={partner.src}
-                        alt={dupIdx === 0 && repeatIdx === 0 ? partner.alt : ""}
-                      />
-                    </div>
-                  )),
-                )}
+          <div className="gs-partners-row">
+            <div className="gs-partners-marquee">
+              <div className="gs-partners-track">
+                {[0, 1].map((dupIdx) => (
+                  <div
+                    className="gs-partners-group"
+                    key={dupIdx}
+                    aria-hidden={dupIdx === 1 ? "true" : undefined}
+                  >
+                    {[0, 1].map((repeatIdx) =>
+                      trustedPartners.map((partner, idx) => (
+                        <div
+                          className="gs-partner-item"
+                          key={`${dupIdx}-${repeatIdx}-${idx}-${partner.name}`}
+                        >
+                          <img
+                            className="gs-partner-logo"
+                            src={partner.src}
+                            alt={dupIdx === 0 && repeatIdx === 0 ? partner.alt : ""}
+                          />
+                        </div>
+                      )),
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
+
+            <p className="gs-partners-label">Your Trusted Partner</p>
           </div>
         </div>
       </section>
