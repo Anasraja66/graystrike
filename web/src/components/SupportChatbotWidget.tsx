@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { usePathname } from "next/navigation";
-import { CheckCircle2, Loader2, MessageSquare, Send, Sparkles, Ticket, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, Loader2, ShieldCheck, Send, Sparkles, Ticket, X } from "lucide-react";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "gs_access_token";
@@ -25,6 +25,7 @@ type OpenSupportEventDetail = {
 export default function SupportChatbotWidget() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   const [bookingMode, setBookingMode] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -68,6 +69,7 @@ export default function SupportChatbotWidget() {
     const handleOpenEvent = (ev: Event) => {
       const custom = ev as CustomEvent<OpenSupportEventDetail>;
       const detail = custom.detail || {};
+      setDismissed(false);
       setOpen(true);
       if (detail.domain) {
         setDomain(detail.domain);
@@ -89,7 +91,7 @@ export default function SupportChatbotWidget() {
   }, [messages, bookingMode, open]);
 
   // Keep Admin CRM distraction-free
-  if (pathname?.startsWith("/admin")) {
+  if (pathname?.startsWith("/admin") || (dismissed && !open)) {
     return null;
   }
 
@@ -354,16 +356,37 @@ export default function SupportChatbotWidget() {
         </section>
       )}
 
-      <button
-        type="button"
-        className="gs-chatbot-launcher"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="gs-chatbot-dot" aria-hidden="true" />
-        <MessageSquare size={17} aria-hidden="true" />
-        <span>{open ? "Close Chat" : "Contact GrayStrike"}</span>
-      </button>
+      <div className="gs-chatbot-launcher-wrap">
+        <button
+          type="button"
+          className="gs-chatbot-launcher"
+          aria-expanded={open}
+          aria-label={open ? "Close chat" : "Contact GrayStrike"}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="gs-chatbot-icon-box" aria-hidden="true">
+            <ShieldCheck size={19} strokeWidth={2.2} />
+          </span>
+          <span className="gs-chatbot-launcher-copy">
+            <strong>{open ? "Close Chat" : "Contact GrayStrike"}</strong>
+            <span>{open ? "Minimize AI assistant" : "Ask AI or book a 1-on-1 fix"}</span>
+          </span>
+          <ArrowRight size={16} className="gs-chatbot-arrow" aria-hidden="true" />
+        </button>
+        {!open && (
+          <button
+            type="button"
+            className="gs-chatbot-dismiss"
+            aria-label="Dismiss support widget"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDismissed(true);
+            }}
+          >
+            <X size={11} strokeWidth={2.4} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
