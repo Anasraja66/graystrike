@@ -221,3 +221,27 @@ def test_firebase_google_auth_config_and_token_verification():
         assert body["access_token"]
         assert body["user"]["email"] == google_email
         assert body["user"]["is_superadmin"] is False
+
+
+def test_support_chatbot_and_public_ticket_booking():
+    chat_res = client.post(
+        "/api/v1/audit/support-chat",
+        json={"message": "I want to contact team and book a ticket", "current_domain": "elixlumi.com"},
+    )
+    assert chat_res.status_code == 200
+    assert chat_res.json()["suggest_booking"] is True
+    assert "elixlumi.com" in chat_res.json()["reply"]
+
+    tkt_res = client.post(
+        "/api/v1/audit/public-ticket",
+        json={
+            "requester_email": "buyer@elixlumi.com",
+            "subject": "Help setting up DMARC via chatbot",
+            "target_domain": "elixlumi.com",
+            "notes": "Contact on WhatsApp please",
+            "preferred_channel": "whatsapp",
+            "contact_handle": "+447700900999",
+        },
+    )
+    assert tkt_res.status_code == 200
+    assert tkt_res.json()["request_id"].startswith("tkt_")

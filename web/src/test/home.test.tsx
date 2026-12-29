@@ -5,6 +5,7 @@ import GrayStrikeLanding from "@/components/GrayStrikeLanding";
 import AuthSplitView from "@/components/AuthSplitView";
 import DashboardWorkspace from "@/components/DashboardWorkspace";
 import AdminConsoleView from "@/components/AdminConsoleView";
+import SupportChatbotWidget from "@/components/SupportChatbotWidget";
 import AuditConsolePage from "@/app/audit-console/page";
 import PricingView from "@/components/PricingView";
 import PrivacyPage from "@/app/privacy/page";
@@ -13,8 +14,11 @@ import TermsPage from "@/app/terms/page";
 const pushMock = vi.fn();
 const routerMock = { push: pushMock };
 
+const pathnameMock = vi.fn(() => "/dashboard");
+
 vi.mock("next/navigation", () => ({
   useRouter: () => routerMock,
+  usePathname: () => pathnameMock(),
 }));
 
 describe("GrayStrike Next.js App", () => {
@@ -127,7 +131,8 @@ describe("GrayStrike Next.js App", () => {
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: /Owner Admin Control Center/i })).toBeInTheDocument(),
     );
-    expect(screen.getByRole("heading", { name: /Book Support or Remediation Ticket/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Customer Support Tickets/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /User Workspace/i })).not.toBeInTheDocument();
   });
 
   afterEach(() => {
@@ -201,5 +206,29 @@ describe("GrayStrike Next.js App", () => {
 
     render(<TermsPage />);
     expect(screen.getByRole("heading", { name: /Terms of Service & Authorized Security Scope/i })).toBeInTheDocument();
+  });
+
+  it("opens bottom-right AI Support Chatbot and books tickets cleanly", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        request_id: "tkt_chat123",
+        target_domain: "elixlumi.com",
+      }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SupportChatbotWidget />);
+    const launcher = screen.getByRole("button", { name: /Contact GrayStrike/i });
+    fireEvent.click(launcher);
+    expect(screen.getByText(/^GrayStrike AI Support$/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Book Ticket/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Your Email \*/i), { target: { value: "buyer@elixlumi.com" } });
+    fireEvent.change(screen.getByPlaceholderText(/How can our team help\? \*/i), { target: { value: "Help with DMARC" } });
+    fireEvent.click(screen.getByRole("button", { name: /Book Support Ticket/i }));
+
+    await waitFor(() => expect(screen.getByText(/Ticket tkt_chat123 confirmed/i)).toBeInTheDocument());
   });
 });

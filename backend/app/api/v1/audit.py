@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from typing import Dict, Any, List, Optional, Literal
 from backend.app.services.unified_audit_service import UnifiedAuditService, AuditRequest
 from backend.app.services.audit_telemetry_store import (
@@ -637,6 +637,145 @@ async def list_my_support_tickets(
     """Lists support tickets booked by the caller's organization."""
     tickets = persistence_store.get_team_requests(owner_org_id=actor["org_id"], limit=50)
     return {"org_id": actor["org_id"], "tickets": tickets}
+
+
+class PublicTicketRequest(BaseModel):
+    requester_email: EmailStr
+    subject: str = Field(..., min_length=2, max_length=160)
+    target_domain: str = Field("platform", min_length=1, max_length=255)
+    notes: str = Field("", max_length=2000)
+    preferred_channel: Literal["email", "whatsapp", "call"] = "email"
+    contact_handle: Optional[str] = None
+
+
+class SupportChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=1000)
+    current_domain: Optional[str] = None
+    security_score: Optional[int] = None
+
+
+@router.post("/public-ticket")
+async def create_public_support_ticket(
+    payload: PublicTicketRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Rate-limited chatbot ticket booking endpoint for visitors & users."""
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"public_ticket:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    req_id = f"tkt_{uuid.uuid4().hex[:8]}"
+    clean_email = str(payload.requester_email).strip().lower()
+    record = {
+        "request_id": req_id,
+        "audit_id": "chatbot-support-ticket",
+        "owner_org_id": "public_support",
+        "requester_email": clean_email,
+        "target_domain": (payload.target_domain or "platform").strip(),
+        "subject": payload.subject.strip(),
+        "notes": payload.notes.strip(),
+        "security_score": 0,
+        "preferred_channel": payload.preferred_channel,
+        "contact_handle": (payload.contact_handle or clean_email).strip(),
+        "status": "REQUESTED",
+        "created_at": time.time(),
+    }
+    return persistence_store.create_support_ticket(record)
+
+
+@router.post("/support-chat")
+async def support_chatbot_reply(
+    payload: SupportChatRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """
+    Fast plain-English AI assistant for GrayStrike Support Widget.
+    Answers website security questions and guides ticket booking with our team.
+    """
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"support_chat:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    msg = payload.message.strip()
+    lower = msg.lower()
+    ctx_domain = (payload.current_domain or "").strip()
+
+    booking_keywords = (
+        "ticket",
+        "book",
+        "contact",
+        "team",
+        "support",
+        "engineer",
+        "help",
+        "human",
+        "whatsapp",
+        "call",
+        "fix for me",
+        "madad",
+        "baat",
+        "rabta",
+    )
+    if any(k in lower for k in booking_keywords):
+        domain_note = f" for {ctx_domain}" if ctx_domain else ""
+        return {
+            "reply": (
+                f"I can connect you straight with our engineers{domain_note}. "
+                "Fill in the quick ticket details below and our GrayStrike team will reach out on WhatsApp, Email, or Phone."
+            ),
+            "suggest_booking": True,
+            "quick_replies": ["Book Ticket Now", "How does 1-Click Shield work?"],
+        }
+
+    if any(k in lower for k in ("scan", "score", "check", "verify", "ownership", "dns", "ssl", "https")):
+        return {
+            "reply": (
+                "Enter your website address in Website Health Check to get a plain-English 0–100 score in ~30 seconds. "
+                "Sample previews require zero setup, and full live checks verify domain ownership once via a DNS TXT record or `.well-known` file so no one else can scan your site."
+            ),
+            "suggest_booking": False,
+            "quick_replies": ["Contact Team at GrayStrike", "1-Click Cloud Shield"],
+        }
+
+    if any(k in lower for k in ("cloudflare", "shield", "waf", "dmarc", "header", "protect", "fix")):
+        return {
+            "reply": (
+                "With 1-Click Cloud Shield, GrayStrike adds missing security headers and blocks exploit probes at your cloud edge without changing your app code—or you can copy-paste exact fixes or ask our team to configure it for you."
+            ),
+            "suggest_booking": True,
+            "quick_replies": ["Contact Team at GrayStrike", "Cyber Essentials PDF"],
+        }
+
+    if any(k in lower for k in ("price", "plan", "cost", "uk", "cyber essentials", "pdf", "report")):
+        return {
+            "reply": (
+                "Every scan exports a clean Before & After PDF report ready for UK Cyber Essentials evidence. "
+                "You can start free with Quick Checks and upgrade anytime from Plans & Upgrade, or book a ticket for custom team onboarding."
+            ),
+            "suggest_booking": False,
+            "quick_replies": ["Contact Team at GrayStrike", "How do scans work?"],
+        }
+
+    if any(k in lower for k in ("bot", "chatbot", "agent", "mcp", "ai", "n8n", "zapier")):
+        return {
+            "reply": (
+                "GrayStrike AI Agent & Bot Firewall stops prompt injections and secret leaks in under 1 ms using your workspace guard key, and Safe MCP audits Claude/Cursor plugins before installation."
+            ),
+            "suggest_booking": False,
+            "quick_replies": ["Contact Team at GrayStrike", "Book a Ticket"],
+        }
+
+    return {
+        "reply": (
+            "Hello! I'm GrayStrike AI Support. Ask me anything about checking your website score, 1-Click Cloud Shield, Cyber Essentials PDFs, AI firewall keys—or click below to contact the GrayStrike team directly."
+        ),
+        "suggest_booking": False,
+        "quick_replies": ["Contact Team at GrayStrike", "How do I scan my site?", "1-Click Cloud Shield"],
+    }
 
 
 @router.get("/health")

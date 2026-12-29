@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Activity,
   CheckCircle2,
-  Loader2,
   LogOut,
+  Menu,
   RefreshCw,
   Shield,
   ShieldAlert,
   Ticket,
   Users,
+  X,
 } from "lucide-react";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
@@ -28,11 +29,6 @@ type AdminOverview = {
   open_tickets: number;
   issued_guard_keys: number;
   active_monitors: number;
-  guard_firewall_telemetry?: {
-    total_evaluated: number;
-    total_blocked: number;
-    avg_latency_ms: number;
-  };
 };
 
 type AdminUserItem = {
@@ -87,21 +83,14 @@ export default function AdminConsoleView() {
   const [hydrated, setHydrated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [accessDenied, setAccessDenied] = useState("");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [tab, setTab] = useState<"tickets" | "users" | "activity">("tickets");
+  const [ticketFilter, setTicketFilter] = useState<"ALL" | "OPEN" | "RESOLVED">("ALL");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [tickets, setTickets] = useState<AdminTicketItem[]>([]);
   const [activity, setActivity] = useState<AdminActivityPayload | null>(null);
-
-  // Book ticket form
-  const [tktEmail, setTktEmail] = useState("");
-  const [tktDomain, setTktDomain] = useState("");
-  const [tktSubject, setTktSubject] = useState("");
-  const [tktChannel, setTktChannel] = useState<"email" | "whatsapp" | "call">("email");
-  const [tktNotes, setTktNotes] = useState("");
-  const [tktSaving, setTktSaving] = useState(false);
-  const [tktMsg, setTktMsg] = useState("");
 
   const loadAllAdminData = useCallback(async (authTok: string) => {
     setLoading(true);
@@ -115,7 +104,7 @@ export default function AdminConsoleView() {
         fetch(`${API_BASE}/api/v1/admin/activity`, { headers: hdrs }),
       ]);
       if (ovRes.status === 401 || ovRes.status === 403) {
-        setAccessDenied("Owner Admin privileges required. Sign in with the verified platform owner email.");
+        setAccessDenied("Owner Admin privileges required. Sign in with the platform owner account.");
         return;
       }
       if (ovRes.ok) setOverview(await ovRes.json());
@@ -154,38 +143,6 @@ export default function AdminConsoleView() {
     }
   }, [loadAllAdminData]);
 
-  const handleBookTicket = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!token) return;
-    setTktSaving(true);
-    setTktMsg("");
-    try {
-      const resp = await fetch(`${API_BASE}/api/v1/admin/tickets`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          requester_email: tktEmail.trim(),
-          target_domain: tktDomain.trim() || "platform",
-          subject: tktSubject.trim(),
-          preferred_channel: tktChannel,
-          notes: tktNotes.trim(),
-        }),
-      });
-      if (resp.ok) {
-        setTktMsg("Ticket booked cleanly.");
-        setTktEmail("");
-        setTktDomain("");
-        setTktSubject("");
-        setTktNotes("");
-        await loadAllAdminData(token);
-      } else {
-        setTktMsg(`Could not book ticket (HTTP ${resp.status}).`);
-      }
-    } finally {
-      setTktSaving(false);
-    }
-  };
-
   const handleUpdateTicketStatus = async (requestId: string, nextStatus: "REQUESTED" | "IN_PROGRESS" | "RESOLVED") => {
     if (!token) return;
     const resp = await fetch(`${API_BASE}/api/v1/admin/tickets/${requestId}`, {
@@ -223,7 +180,7 @@ export default function AdminConsoleView() {
       <main className="gs-console-shell">
         <div className="gs-container">
           <div className="gs-console-panel">
-            <h1>Loading Owner Admin Console...</h1>
+            <h1>Loading Owner Admin CRM...</h1>
           </div>
         </div>
       </main>
@@ -235,16 +192,16 @@ export default function AdminConsoleView() {
       <main className="gs-console-shell">
         <div className="gs-container">
           <div className="gs-console-panel">
-            <h1>Sign in as Platform Owner to open Admin Console</h1>
+            <h1>Sign in as Platform Owner to open Admin CRM</h1>
             <p style={{ margin: 0, color: "var(--ink-secondary)" }}>
-              {accessDenied || "Verify your owner account with Email OTP to manage registered users, booked support tickets, and platform-wide activity."}
+              {accessDenied || "Sign in with your verified owner account to manage customer accounts, support tickets, and platform activity."}
             </p>
             <div className="gs-action-row">
               <Link href="/login" className="gs-btn gs-btn-primary">
-                Sign In With Email Code
+                Owner Sign In
               </Link>
-              <Link href="/dashboard" className="gs-btn gs-btn-light-outline">
-                Open User Dashboard
+              <Link href="/" className="gs-btn gs-btn-light-outline">
+                Back to Website
               </Link>
             </div>
           </div>
@@ -253,43 +210,74 @@ export default function AdminConsoleView() {
     );
   }
 
+  const visibleTickets = tickets.filter((t) => {
+    if (ticketFilter === "RESOLVED") return t.status === "RESOLVED";
+    if (ticketFilter === "OPEN") return t.status !== "RESOLVED";
+    return true;
+  });
+
+  const selectTab = (next: "tickets" | "users" | "activity") => {
+    setTab(next);
+    setMobileMenuOpen(false);
+  };
+
   return (
-    <div className="gs-dash-shell">
-      <aside className="gs-dash-sidebar" aria-label="Owner admin navigation">
-        <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-          <Link className="gs-brand" href="/">
+    <div className="gs-dash-shell gs-crm-shell">
+      {/* Mobile Compact Header */}
+      <div className="gs-mobile-bar">
+        <Link className="gs-brand" href="/admin" style={{ fontSize: "17px" }}>
+          <Shield size={20} color="#00eb6e" aria-hidden="true" />
+          <span>graystrike crm</span>
+        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <span className="gs-pill gs-pill-green">OWNER</span>
+          <button
+            type="button"
+            className="gs-mobile-menu-btn"
+            aria-label="Toggle CRM menu"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+          >
+            {mobileMenuOpen ? <X size={19} /> : <Menu size={19} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Dedicated Owner CRM Sidebar (Drawer on mobile) */}
+      <aside
+        className={`gs-dash-sidebar gs-crm-sidebar${mobileMenuOpen ? " gs-sidebar-open" : ""}`}
+        aria-label="Owner CRM navigation"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+          <Link className="gs-brand gs-desktop-brand" href="/admin">
             <Shield size={24} color="#00eb6e" aria-hidden="true" />
-            <span>graystrike admin</span>
+            <span>graystrike crm</span>
           </Link>
 
           <div className="gs-dash-org">
-            <strong>Platform Owner HQ</strong>
-            <span>{ownerEmail || "Owner Admin"}</span>
+            <strong>Owner CRM HQ</strong>
+            <span>{ownerEmail || "Platform Owner"}</span>
             <div style={{ marginTop: "8px" }}>
-              <span className="gs-pill gs-pill-green">SUPERADMIN</span>
+              <span className="gs-pill gs-pill-green">ADMIN ONLY</span>
             </div>
           </div>
 
           <nav className="gs-dash-nav">
-            <button type="button" className={`gs-dash-tab${tab === "tickets" ? " gs-dash-tab-active" : ""}`} onClick={() => setTab("tickets")}>
+            <button type="button" className={`gs-dash-tab${tab === "tickets" ? " gs-dash-tab-active" : ""}`} onClick={() => selectTab("tickets")}>
               <Ticket size={17} aria-hidden="true" />
-              <span>Tickets &amp; Booking</span>
+              <span>Booked Tickets ({tickets.length})</span>
             </button>
-            <button type="button" className={`gs-dash-tab${tab === "users" ? " gs-dash-tab-active" : ""}`} onClick={() => setTab("users")}>
+            <button type="button" className={`gs-dash-tab${tab === "users" ? " gs-dash-tab-active" : ""}`} onClick={() => selectTab("users")}>
               <Users size={17} aria-hidden="true" />
-              <span>Users &amp; Accounts</span>
+              <span>Customer Accounts ({users.length})</span>
             </button>
-            <button type="button" className={`gs-dash-tab${tab === "activity" ? " gs-dash-tab-active" : ""}`} onClick={() => setTab("activity")}>
+            <button type="button" className={`gs-dash-tab${tab === "activity" ? " gs-dash-tab-active" : ""}`} onClick={() => selectTab("activity")}>
               <Activity size={17} aria-hidden="true" />
-              <span>Platform Activity</span>
+              <span>Scans &amp; Firewall Logs</span>
             </button>
           </nav>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <Link href="/dashboard" className="gs-btn gs-btn-dark-outline gs-btn-sm">
-            User Workspace
-          </Link>
           <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleSignOut}>
             <LogOut size={15} aria-hidden="true" /> Sign Out
           </button>
@@ -300,116 +288,105 @@ export default function AdminConsoleView() {
         <div className="gs-dash-topbar">
           <div>
             <h1>Owner Admin Control Center</h1>
-            <p>Full visibility into customer accounts, booked support tickets, website scans, and AI firewall activity.</p>
+            <p>Manage incoming customer tickets booked via AI Support, user accounts, and platform scan activity.</p>
           </div>
           <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={loading} onClick={() => loadAllAdminData(token)}>
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh Platform Data
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh CRM
+          </button>
+        </div>
+
+        {/* Mobile Quick Switch Tabs (always easy to tap without opening drawer) */}
+        <div className="gs-mobile-tab-strip" role="tablist" aria-label="CRM views">
+          <button type="button" role="tab" aria-selected={tab === "tickets"} className={tab === "tickets" ? "gs-mob-pill gs-mob-pill-active" : "gs-mob-pill"} onClick={() => selectTab("tickets")}>
+            Tickets ({tickets.length})
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "users"} className={tab === "users" ? "gs-mob-pill gs-mob-pill-active" : "gs-mob-pill"} onClick={() => selectTab("users")}>
+            Users ({users.length})
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "gs-mob-pill gs-mob-pill-active" : "gs-mob-pill"} onClick={() => selectTab("activity")}>
+            Activity
           </button>
         </div>
 
         <div className="gs-dash-kpi-grid">
           <div className="gs-kpi-card">
-            <span>Registered Users</span>
-            <strong>{overview?.total_users ?? 0} ({overview?.verified_users ?? 0} Verified)</strong>
+            <span>Customers</span>
+            <strong>{overview?.total_users ?? 0}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Support Tickets</span>
-            <strong>{overview?.open_tickets ?? 0} Open / {overview?.total_tickets ?? 0}</strong>
+            <span>Open Tickets</span>
+            <strong>{overview?.open_tickets ?? 0} / {overview?.total_tickets ?? 0}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Platform Audits Run</span>
+            <span>Website Audits</span>
             <strong>{overview?.total_audits ?? 0}</strong>
           </div>
           <div className="gs-kpi-card">
-            <span>Guard Keys &amp; Monitors</span>
-            <strong>{overview?.issued_guard_keys ?? 0} Keys · {overview?.active_monitors ?? 0} 24/7</strong>
+            <span>Guard Keys · 24/7</span>
+            <strong>{overview?.issued_guard_keys ?? 0} · {overview?.active_monitors ?? 0}</strong>
           </div>
         </div>
 
         {tab === "tickets" && (
-          <div style={{ display: "grid", gap: "18px" }}>
-            <form className="gs-dash-panel" onSubmit={handleBookTicket}>
-              <h2>Book Support or Remediation Ticket</h2>
-              <div className="gs-grid-split">
-                <label className="gs-field">
-                  <span>Customer / Requester Email *</span>
-                  <input type="email" required value={tktEmail} onChange={(e) => setTktEmail(e.target.value)} placeholder="client@company.co.uk" />
-                </label>
-                <label className="gs-field">
-                  <span>Target Domain</span>
-                  <input type="text" value={tktDomain} onChange={(e) => setTktDomain(e.target.value)} placeholder="elixlumi.com" />
-                </label>
+          <div className="gs-dash-panel">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <h2>Customer Support Tickets ({visibleTickets.length})</h2>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {(["ALL", "OPEN", "RESOLVED"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={ticketFilter === f ? "gs-btn gs-btn-primary gs-btn-sm" : "gs-btn gs-btn-light-outline gs-btn-sm"}
+                    onClick={() => setTicketFilter(f)}
+                  >
+                    {f === "ALL" ? "All" : f === "OPEN" ? "Open" : "Resolved"}
+                  </button>
+                ))}
               </div>
-              <div className="gs-grid-split">
-                <label className="gs-field">
-                  <span>Ticket Subject *</span>
-                  <input type="text" required value={tktSubject} onChange={(e) => setTktSubject(e.target.value)} placeholder="Configure Cloudflare WAF & DMARC DNS" />
-                </label>
-                <label className="gs-field">
-                  <span>Preferred Contact Channel</span>
-                  <select value={tktChannel} onChange={(e) => setTktChannel(e.target.value as "email" | "whatsapp" | "call")}>
-                    <option value="email">Email</option>
-                    <option value="whatsapp">WhatsApp</option>
-                    <option value="call">Phone Call</option>
-                  </select>
-                </label>
-              </div>
-              <label className="gs-field">
-                <span>Details / Client Notes</span>
-                <textarea rows={3} value={tktNotes} onChange={(e) => setTktNotes(e.target.value)} placeholder="Describe issue, hosting access, or deadline..." />
-              </label>
-              <div className="gs-action-row" style={{ alignItems: "center" }}>
-                <button type="submit" className="gs-btn gs-btn-primary gs-btn-sm" disabled={tktSaving}>
-                  {tktSaving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Ticket size={14} aria-hidden="true" />}
-                  Book Ticket
-                </button>
-                {tktMsg && <span style={{ fontSize: "13px", color: "#04783a", fontWeight: 600 }}>{tktMsg}</span>}
-              </div>
-            </form>
-
-            <div className="gs-dash-panel">
-              <h2>All Platform Tickets ({tickets.length})</h2>
-              {tickets.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No tickets booked yet.</p>
-              ) : (
-                tickets.map((t) => (
-                  <div className="gs-finding-item" key={t.request_id}>
-                    <div className="gs-finding-head">
-                      <span className="gs-pill gs-pill-green">{t.request_id} · {t.target_domain}</span>
-                      <span className="gs-pill gs-pill-amber">{t.status} · {String(t.preferred_channel).toUpperCase()}</span>
-                    </div>
-                    <h3>{t.subject || `Website Fix Request for ${t.target_domain}`}</h3>
-                    <p>
-                      Requester: <strong>{t.requester_email}</strong> · Contact: {t.contact_handle} {t.notes ? `· ${t.notes}` : ""}
-                    </p>
-                    <div className="gs-action-row">
-                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleUpdateTicketStatus(t.request_id, "IN_PROGRESS")}>
-                        Mark In Progress
-                      </button>
-                      <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => handleUpdateTicketStatus(t.request_id, "RESOLVED")}>
-                        <CheckCircle2 size={14} aria-hidden="true" /> Mark Resolved
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
             </div>
+
+            {visibleTickets.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--ink-secondary)" }}>
+                No tickets here yet. Customer tickets booked via the floating AI Support Chatbot appear here immediately.
+              </p>
+            ) : (
+              visibleTickets.map((t) => (
+                <div className="gs-finding-item" key={t.request_id}>
+                  <div className="gs-finding-head">
+                    <span className="gs-pill gs-pill-green">{t.target_domain} · {t.request_id}</span>
+                    <span className={`gs-pill ${t.status === "RESOLVED" ? "gs-pill-green" : "gs-pill-amber"}`}>
+                      {t.status} · {String(t.preferred_channel).toUpperCase()}
+                    </span>
+                  </div>
+                  <h3>{t.subject || `Website Fix Request for ${t.target_domain}`}</h3>
+                  <p>
+                    Customer: <strong>{t.requester_email}</strong> · Reply to: <strong>{t.contact_handle}</strong>
+                    {t.notes ? ` — ${t.notes}` : ""}
+                  </p>
+                  <div className="gs-action-row">
+                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => handleUpdateTicketStatus(t.request_id, "IN_PROGRESS")}>
+                      In Progress
+                    </button>
+                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => handleUpdateTicketStatus(t.request_id, "RESOLVED")}>
+                      <CheckCircle2 size={14} aria-hidden="true" /> Resolve
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         )}
 
         {tab === "users" && (
           <div className="gs-dash-panel">
-            <h2>Registered Users &amp; Organizations ({users.length})</h2>
+            <h2>Registered Customers ({users.length})</h2>
             {users.map((u) => (
               <div className="gs-finding-item" key={u.id}>
                 <div className="gs-finding-head">
-                  <span>
-                    <strong>{u.email}</strong> {u.org_name ? `(${u.org_name})` : ""}
-                  </span>
+                  <div style={{ minWidth: 0, wordBreak: "break-word" }}>
+                    <strong>{u.email}</strong> {u.org_name ? `· ${u.org_name}` : ""}
+                  </div>
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                    <span className={`gs-pill ${u.is_verified ? "gs-pill-green" : "gs-pill-amber"}`}>
-                      {u.is_verified ? "Email OTP Verified" : "Pending OTP"}
-                    </span>
                     <span className={`gs-pill ${u.is_active ? "gs-pill-green" : "gs-pill-red"}`}>
                       {u.is_active ? "Active" : "Suspended"}
                     </span>
@@ -436,31 +413,39 @@ export default function AdminConsoleView() {
         {tab === "activity" && (
           <div style={{ display: "grid", gap: "18px" }}>
             <div className="gs-dash-panel">
-              <h2>Recent Platform Website Audits ({activity?.audits?.length ?? 0})</h2>
-              {(activity?.audits || []).map((a) => (
-                <div className="gs-finding-item" key={a.audit_id}>
-                  <div className="gs-finding-head">
-                    <span className="gs-pill gs-pill-green">{a.target_domain} · {a.scan_mode}</span>
-                    <span className="gs-pill gs-pill-amber">Score: {a.security_score ?? 0}/100 · {a.findings_count} findings</span>
+              <h2>Recent Website Audits ({activity?.audits?.length ?? 0})</h2>
+              {(activity?.audits || []).length === 0 ? (
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No customer audits logged yet.</p>
+              ) : (
+                (activity?.audits || []).map((a) => (
+                  <div className="gs-finding-item" key={a.audit_id}>
+                    <div className="gs-finding-head">
+                      <span className="gs-pill gs-pill-green">{a.target_domain} · {a.scan_mode}</span>
+                      <span className="gs-pill gs-pill-amber">Score: {a.security_score ?? 0}/100 · {a.findings_count} items</span>
+                    </div>
+                    <p>Status: <strong>{a.status}</strong></p>
                   </div>
-                  <p>Status: <strong>{a.status}</strong> · Org: {a.audit_id}</p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
 
             <div className="gs-dash-panel">
               <h2>Issued Guard API Keys ({activity?.guard_keys?.length ?? 0})</h2>
-              {(activity?.guard_keys || []).map((k) => (
-                <div className="gs-finding-item" key={k.key_id}>
-                  <div className="gs-finding-head">
-                    <span><strong>{k.label}</strong> · <code>{k.key_prefix}</code></span>
-                    <span className={`gs-pill ${k.revoked ? "gs-pill-red" : "gs-pill-green"}`}>
-                      {k.revoked ? "Revoked" : "Active"}
-                    </span>
+              {(activity?.guard_keys || []).length === 0 ? (
+                <p style={{ margin: 0, color: "var(--ink-secondary)" }}>No AI Firewall keys issued yet.</p>
+              ) : (
+                (activity?.guard_keys || []).map((k) => (
+                  <div className="gs-finding-item" key={k.key_id}>
+                    <div className="gs-finding-head">
+                      <span><strong>{k.label}</strong> · <code>{k.key_prefix}</code></span>
+                      <span className={`gs-pill ${k.revoked ? "gs-pill-red" : "gs-pill-green"}`}>
+                        {k.revoked ? "Revoked" : "Active"}
+                      </span>
+                    </div>
+                    <p>Issued by: {k.created_by || "workspace member"}</p>
                   </div>
-                  <p>Issued by: {k.created_by || "workspace member"}</p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         )}

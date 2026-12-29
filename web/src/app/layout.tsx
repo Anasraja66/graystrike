@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, Manrope } from "next/font/google";
 import "./globals.css";
+import SupportChatbotWidget from "@/components/SupportChatbotWidget";
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -23,7 +24,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${manrope.variable} ${ibmMono.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <SupportChatbotWidget />
+      </body>
     </html>
   );
 }

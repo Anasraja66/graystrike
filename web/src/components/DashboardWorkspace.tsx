@@ -19,6 +19,8 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Menu,
+  MessageSquare,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -26,6 +28,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  X,
 } from "lucide-react";
 
 type HostingPlatform = "cloudflare" | "hostinger" | "wordpress" | "github" | "unknown";
@@ -315,14 +318,22 @@ export default function DashboardWorkspace() {
     "const q = 'SELECT * FROM orders WHERE id = ' + req.query.orderId;",
   );
 
-  // Direct Support Ticket Booking state
-  const [ticketDomain, setTicketDomain] = useState("elixlumi.com");
-  const [ticketSubject, setTicketSubject] = useState("");
-  const [ticketNotes, setTicketNotes] = useState("");
-  const [ticketChannel, setTicketChannel] = useState<"email" | "whatsapp" | "call">("email");
-  const [ticketContact, setTicketContact] = useState("");
-  const [ticketSaving, setTicketSaving] = useState(false);
-  const [ticketStatusMsg, setTicketStatusMsg] = useState("");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const openContactChatbot = (targetDomain?: string, score?: number) => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("gs:open-support-chat", {
+          detail: {
+            domain: targetDomain || auditResult?.target_domain || scanUrl,
+            score: score ?? auditResult?.security_score,
+            openBooking: true,
+          },
+        }),
+      );
+    }
+  };
+
   const [prLoading, setPrLoading] = useState(false);
   const [prResult, setPrResult] = useState<Record<string, unknown> | null>(null);
   const [prCreateLoading, setPrCreateLoading] = useState(false);
@@ -1096,10 +1107,40 @@ export default function DashboardWorkspace() {
 
   return (
     <div className="gs-dash-shell">
-      {/* Left Navigation Sidebar */}
-      <aside className="gs-dash-sidebar" aria-label="Dashboard modules">
+      {/* Compact Mobile Top Bar */}
+      <div className="gs-mobile-bar">
+        <Link className="gs-brand" href="/" style={{ fontSize: "17px" }}>
+          <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
+            <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
+            <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
+          </svg>
+          <span>graystrike</span>
+        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <button
+            type="button"
+            className="gs-btn gs-btn-primary gs-btn-sm"
+            style={{ padding: "6px 10px", fontSize: "12px" }}
+            onClick={() => openContactChatbot()}
+          >
+            <MessageSquare size={13} aria-hidden="true" /> Contact Team
+          </button>
+          <button
+            type="button"
+            className="gs-mobile-menu-btn"
+            aria-label="Toggle workspace menu"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+          >
+            {mobileMenuOpen ? <X size={19} /> : <Menu size={19} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Left Navigation Sidebar (Collapsible Drawer on Mobile) */}
+      <aside className={`gs-dash-sidebar${mobileMenuOpen ? " gs-sidebar-open" : ""}`} aria-label="Dashboard modules">
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-          <Link className="gs-brand" href="/">
+          <Link className="gs-brand gs-desktop-brand" href="/">
             <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
               <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
               <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
@@ -1113,7 +1154,7 @@ export default function DashboardWorkspace() {
             <span>{user?.email || "Authenticated Member"}</span>
             <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
               <span className="gs-pill gs-pill-green">
-                {String(user?.role || "owner").toUpperCase()}
+                USER WORKSPACE
               </span>
               <span className="gs-pill gs-pill-amber">
                 {billingPlan} PLAN
@@ -1129,7 +1170,10 @@ export default function DashboardWorkspace() {
                   key={item.id}
                   type="button"
                   className={`gs-dash-tab${activeTab === item.id ? " gs-dash-tab-active" : ""}`}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
                 >
                   <Icon size={17} aria-hidden="true" />
                   <span>{item.label}</span>
@@ -1140,11 +1184,6 @@ export default function DashboardWorkspace() {
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          {user?.is_superadmin && (
-            <Link href="/admin" className="gs-btn gs-btn-primary gs-btn-sm">
-              Owner Admin Panel
-            </Link>
-          )}
           <Link href="/pricing" className="gs-btn gs-btn-dark-outline gs-btn-sm">
             Plans &amp; Upgrade
           </Link>
@@ -1165,11 +1204,30 @@ export default function DashboardWorkspace() {
             <p>Check your website safety, turn on 1-click protection, download audit reports, or connect with our team.</p>
           </div>
           <div className="gs-action-row">
+            <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => openContactChatbot()}>
+              <MessageSquare size={14} aria-hidden="true" /> Contact Team at GrayStrike
+            </button>
             <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
               {scanLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
               Check My Website
             </button>
           </div>
+        </div>
+
+        {/* Mobile Quick Tab Pills */}
+        <div className="gs-mobile-tab-strip" role="tablist" aria-label="Workspace sections">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === item.id}
+              className={activeTab === item.id ? "gs-mob-pill gs-mob-pill-active" : "gs-mob-pill"}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         {/* Workspace KPI Row */}
@@ -1351,15 +1409,9 @@ export default function DashboardWorkspace() {
                     <button
                       type="button"
                       className="gs-btn gs-btn-primary gs-btn-sm"
-                      onClick={() => {
-                        if (auditResult) {
-                          openTeamFixForm();
-                        } else {
-                          void runScan("public").then(() => setTeamFormOpen(true));
-                        }
-                      }}
+                      onClick={() => openContactChatbot()}
                     >
-                      Fix With GrayStrike Team
+                      Contact Team at GrayStrike
                     </button>
                   </div>
                 </div>
@@ -1620,9 +1672,9 @@ export default function DashboardWorkspace() {
                       <button
                         type="button"
                         className="gs-btn gs-btn-primary gs-btn-sm"
-                        onClick={() => openTeamFixForm()}
+                        onClick={() => openContactChatbot(auditResult.target_domain, auditResult.security_score)}
                       >
-                        Connect With Team
+                        Contact Team at GrayStrike
                       </button>
                     </div>
                   </div>
@@ -2294,77 +2346,19 @@ export default function DashboardWorkspace() {
         {/* TAB 6: TEAM FIXES & APPROVAL HISTORY */}
         {activeTab === "approvals" && (
           <div style={{ display: "grid", gap: "18px" }}>
-            <form
-              className="gs-dash-panel"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!token) return;
-                setTicketSaving(true);
-                setTicketStatusMsg("");
-                try {
-                  const res = await fetch(`${API_BASE}/api/v1/audit/tickets`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-                    body: JSON.stringify({
-                      subject: ticketSubject.trim(),
-                      target_domain: ticketDomain.trim() || "platform",
-                      notes: ticketNotes.trim(),
-                      preferred_channel: ticketChannel,
-                      contact_handle: ticketContact.trim() || user?.email || "",
-                    }),
-                  });
-                  if (res.ok) {
-                    setTicketStatusMsg("Support ticket booked! Our team and Owner Admin can see it now.");
-                    setTicketSubject("");
-                    setTicketNotes("");
-                    await loadLogs(token);
-                  } else {
-                    setTicketStatusMsg(`Could not book ticket (HTTP ${res.status}).`);
-                  }
-                } finally {
-                  setTicketSaving(false);
-                }
-              }}
-            >
-              <h2>Book a Support Ticket</h2>
-              <p style={{ margin: 0, color: "var(--ink-secondary)", fontSize: "14px" }}>
-                Need help securing your domain, Cloudflare WAF, chatbot, or DNS? Book a direct ticket for GrayStrike engineers.
-              </p>
-              <div className="gs-grid-split">
-                <label className="gs-field">
-                  <span>Subject *</span>
-                  <input type="text" required value={ticketSubject} onChange={(e) => setTicketSubject(e.target.value)} placeholder="e.g. Set up DMARC and Cloudflare Shield" />
-                </label>
-                <label className="gs-field">
-                  <span>Website / Domain</span>
-                  <input type="text" value={ticketDomain} onChange={(e) => setTicketDomain(e.target.value)} placeholder="elixlumi.com" />
-                </label>
-              </div>
-              <div className="gs-grid-split">
-                <label className="gs-field">
-                  <span>Reply Channel</span>
-                  <select value={ticketChannel} onChange={(e) => setTicketChannel(e.target.value as "email" | "whatsapp" | "call")}>
-                    <option value="email">Email</option>
-                    <option value="whatsapp">WhatsApp</option>
-                    <option value="call">Phone Call</option>
-                  </select>
-                </label>
-                <label className="gs-field">
-                  <span>Your Email or Phone</span>
-                  <input type="text" value={ticketContact} onChange={(e) => setTicketContact(e.target.value)} placeholder={user?.email || "owner@company.co.uk"} />
-                </label>
-              </div>
-              <label className="gs-field">
-                <span>Details</span>
-                <textarea rows={2} value={ticketNotes} onChange={(e) => setTicketNotes(e.target.value)} placeholder="Share hosting provider or preferred time..." />
-              </label>
-              <div className="gs-action-row" style={{ alignItems: "center" }}>
-                <button type="submit" className="gs-btn gs-btn-primary gs-btn-sm" disabled={ticketSaving}>
-                  {ticketSaving ? "Booking Ticket..." : "Book Support Ticket"}
+            <div className="gs-dash-panel">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <div>
+                  <h2>Need Help? Contact Team at GrayStrike</h2>
+                  <p style={{ margin: "4px 0 0", color: "var(--ink-secondary)", fontSize: "14px" }}>
+                    Use our AI Support assistant at the bottom-right anytime to chat or book a direct ticket for Cloudflare, DMARC, or code fixes.
+                  </p>
+                </div>
+                <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => openContactChatbot()}>
+                  <MessageSquare size={14} aria-hidden="true" /> Contact Team at GrayStrike
                 </button>
-                {ticketStatusMsg && <span style={{ fontSize: "13px", color: "#04783a", fontWeight: 600 }}>{ticketStatusMsg}</span>}
               </div>
-            </form>
+            </div>
 
             <div className="gs-dash-panel">
               <h2>Requests Sent to GrayStrike Team ({teamRequests.length})</h2>
