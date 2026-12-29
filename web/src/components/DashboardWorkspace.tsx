@@ -308,6 +308,8 @@ export default function DashboardWorkspace() {
   const [scanStatusMsg, setScanStatusMsg] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [downloadLoading, setDownloadLoading] = useState<"pdf" | "json" | null>(null);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState("");
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(null);
   const [authScanOpen, setAuthScanOpen] = useState(false);
@@ -541,6 +543,7 @@ export default function DashboardWorkspace() {
     setScanLoading(true);
     setChallenge(null);
     setVerifyReport(null);
+    setPdfPreviewUrl("");
     setTeamTicketResult(null);
     setTeamError("");
     setScanStatusMsg(
@@ -861,31 +864,65 @@ export default function DashboardWorkspace() {
 
   async function downloadPack(format: "pdf" | "json") {
     if (!auditResult) return;
-    const res = await fetch(`${API_BASE}/api/v1/audit/cyber-essentials-pack`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        target_domain: auditResult.target_domain,
-        security_score: auditResult.security_score ?? 85,
-        risk_band: auditResult.risk_band || "SOME_RISKS_FOUND",
-        domain_verified: Boolean(auditResult.domain_verification?.verified),
-        shield_active: Boolean(shieldResult),
-        scan_mode: auditResult.scan_mode || "PUBLIC_QUICK_HEALTH_CHECK",
-        comparison: auditResult.comparison || null,
-        findings: auditResult.findings,
-        format,
-      }),
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `graystrike-cyber-essentials-${auditResult.target_domain}.${format}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    setDownloadLoading(format);
+    setScanStatusMsg(format === "pdf" ? "Preparing your Safety PDF report..." : "Preparing JSON export...");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/cyber-essentials-pack`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_domain: auditResult.target_domain,
+          security_score: auditResult.security_score ?? 85,
+          risk_band: auditResult.risk_band || "SOME_RISKS_FOUND",
+          domain_verified: Boolean(auditResult.domain_verification?.verified),
+          shield_active: Boolean(shieldResult),
+          scan_mode: auditResult.scan_mode || "PUBLIC_QUICK_HEALTH_CHECK",
+          comparison: auditResult.comparison || null,
+          findings: auditResult.findings || [],
+          format,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setScanStatusMsg(
+          typeof errData?.detail === "string"
+            ? errData.detail
+            : `Could not generate ${format.toUpperCase()} report (${res.status}). Please retry.`,
+        );
+        return;
+      }
+
+      const rawBuf = await res.arrayBuffer();
+      const mime = format === "pdf" ? "application/pdf" : "application/json";
+      const blob = new Blob([rawBuf], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const filename = `graystrike-cyber-essentials-${auditResult.target_domain}.${format}`;
+
+      if (format === "pdf") {
+        setPdfPreviewUrl(url);
+      }
+
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.rel = "noopener";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        link.remove();
+        if (format !== "pdf") URL.revokeObjectURL(url);
+      }, 60_000);
+      setScanStatusMsg(
+        format === "pdf"
+          ? `Safety PDF ready for ${auditResult.target_domain} — check your downloads or tap "Open / Save PDF".`
+          : `Exported JSON report for ${auditResult.target_domain}.`,
+      );
+    } catch {
+      setScanStatusMsg(`Unable to download ${format.toUpperCase()} report right now. Please retry.`);
+    } finally {
+      setDownloadLoading(null);
+    }
   }
 
   async function handleRunEasm(event: FormEvent) {
@@ -1224,6 +1261,15 @@ export default function DashboardWorkspace() {
           <button
             type="button"
             className="gs-mobile-menu-btn"
+            aria-label="Sign out"
+            title="Sign Out"
+            onClick={handleSignOut}
+          >
+            <LogOut size={16} />
+          </button>
+          <button
+            type="button"
+            className="gs-mobile-menu-btn"
             aria-label="Toggle workspace menu"
             onClick={() => setMobileMenuOpen((v) => !v)}
           >
@@ -1234,7 +1280,7 @@ export default function DashboardWorkspace() {
 
       {/* Left Navigation Sidebar (Collapsible Drawer on Mobile) */}
       <aside className={`gs-dash-sidebar${mobileMenuOpen ? " gs-sidebar-open" : ""}`} aria-label="Dashboard modules">
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <Link className="gs-brand gs-desktop-brand" href="/">
             <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
               <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
@@ -1278,15 +1324,17 @@ export default function DashboardWorkspace() {
           </nav>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <Link href="/pricing" className="gs-btn gs-btn-dark-outline gs-btn-sm">
-            Plans &amp; Upgrade
-          </Link>
-          <Link href="/" className="gs-btn gs-btn-dark-outline gs-btn-sm">
-            Public Website
-          </Link>
-          <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleSignOut}>
-            <LogOut size={15} aria-hidden="true" /> Sign Out
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+            <Link href="/pricing" className="gs-btn gs-btn-dark-outline gs-btn-sm" style={{ padding: "7px 8px", fontSize: "12px" }}>
+              Plans
+            </Link>
+            <Link href="/" className="gs-btn gs-btn-dark-outline gs-btn-sm" style={{ padding: "7px 8px", fontSize: "12px" }}>
+              Home
+            </Link>
+          </div>
+          <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" style={{ padding: "8px 12px", fontSize: "13px" }} onClick={handleSignOut}>
+            <LogOut size={14} aria-hidden="true" /> Sign Out
           </button>
         </div>
       </aside>
@@ -1299,6 +1347,17 @@ export default function DashboardWorkspace() {
             <p>Check your website safety, turn on 1-click protection, download audit reports, or connect with our team.</p>
           </div>
           <div className="gs-action-row">
+            {auditResult && (
+              <button
+                type="button"
+                className="gs-btn gs-btn-light-outline gs-btn-sm"
+                disabled={downloadLoading === "pdf"}
+                onClick={() => void downloadPack("pdf")}
+              >
+                <Download size={14} aria-hidden="true" />{" "}
+                {downloadLoading === "pdf" ? "Preparing PDF..." : "Download Safety PDF"}
+              </button>
+            )}
             <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => openContactChatbot()}>
               <MessageSquare size={14} aria-hidden="true" /> Contact Team at GrayStrike
             </button>
@@ -1686,6 +1745,26 @@ export default function DashboardWorkspace() {
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
                       {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
                     </button>
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      disabled={downloadLoading === "pdf"}
+                      onClick={() => void downloadPack("pdf")}
+                    >
+                      <Download size={14} aria-hidden="true" />{" "}
+                      {downloadLoading === "pdf" ? "Preparing PDF..." : "Download Safety PDF"}
+                    </button>
+                    {pdfPreviewUrl && (
+                      <a
+                        href={pdfPreviewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download={`graystrike-cyber-essentials-${auditResult.target_domain}.pdf`}
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      >
+                        <ExternalLink size={14} aria-hidden="true" /> Open / Save PDF
+                      </a>
+                    )}
                     {auditResult.audit_id && (
                       <button
                         type="button"
@@ -1714,11 +1793,13 @@ export default function DashboardWorkspace() {
                     >
                       Fix With GrayStrike Team
                     </button>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("pdf")}>
-                      <Download size={14} aria-hidden="true" /> Download Safety PDF
-                    </button>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => downloadPack("json")}>
-                      Export Data
+                    <button
+                      type="button"
+                      className="gs-btn gs-btn-light-outline gs-btn-sm"
+                      disabled={downloadLoading === "json"}
+                      onClick={() => void downloadPack("json")}
+                    >
+                      {downloadLoading === "json" ? "Exporting..." : "Export Data"}
                     </button>
                   </div>
                 </div>
