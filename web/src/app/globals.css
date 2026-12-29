@@ -1995,17 +1995,44 @@ a {
   }
 }
 
+@media (max-width: 980px) {
+  .gs-desktop-brand {
+    display: none;
+  }
+  .gs-mobile-bar {
+    display: flex;
+  }
+  .gs-mobile-tab-strip {
+    display: flex;
+  }
+  .gs-dash-sidebar {
+    display: none;
+  }
+  .gs-dash-sidebar.gs-sidebar-open {
+    display: flex;
+  }
+}
+
 @media (max-width: 680px) {
   .gs-container {
     width: calc(100% - 28px);
   }
   .gs-cards-grid,
   .gs-pricing-grid,
-  .gs-dash-kpi-grid,
   .gs-scan-row,
   .gs-auth-two-col,
   .gs-grid-two-compact {
     grid-template-columns: 1fr;
+  }
+  .gs-dash-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .gs-kpi-card {
+    padding: 13px 14px;
+  }
+  .gs-kpi-card strong {
+    font-size: 19px;
   }
   .gs-audience-bar {
     flex-wrap: wrap;
@@ -2136,6 +2163,24 @@ body {
   color: #ffffff;
 }
 
+@media (max-width: 980px) {
+  .gs-desktop-brand {
+    display: none;
+  }
+  .gs-mobile-bar {
+    display: flex;
+  }
+  .gs-mobile-tab-strip {
+    display: flex;
+  }
+  .gs-dash-sidebar {
+    display: none;
+  }
+  .gs-dash-sidebar.gs-sidebar-open {
+    display: flex;
+  }
+}
+
 @media (max-width: 680px) {
   .gs-finding-head {
     flex-direction: column;
@@ -2200,7 +2245,7 @@ body {
 }
 
 .gs-chatbot-drawer {
-  width: min(390px, calc(100vw - 24px));
+  width: min(390px, calc(100vw - 38px));
   max-height: min(540px, 78dvh);
   border-radius: 20px;
   background: #ffffff;
