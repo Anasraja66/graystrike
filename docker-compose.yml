@@ -55,6 +55,8 @@ services:
       - FIREBASE_API_KEY=${FIREBASE_API_KEY:-}
       - FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-graystrike-abe86.firebaseapp.com}
       - FIREBASE_APP_ID=${FIREBASE_APP_ID:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
     depends_on:
       postgres:
         condition: service_healthy

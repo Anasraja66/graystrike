@@ -22,6 +22,7 @@ from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.continuous_monitor_service import continuous_monitor_service
 from backend.app.services.autonomous_stage3_engine import AutonomousStage3Engine
+from backend.app.services.gemini_client import GeminiClient
 from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
@@ -810,6 +811,21 @@ async def support_chatbot_reply(
             ),
             "suggest_booking": True,
             "quick_replies": ["Book Ticket Now", "How does 1-Click Shield work?"],
+            "ai_powered": False,
+        }
+
+    gemini_reply = await GeminiClient.generate_support_reply(
+        msg,
+        current_domain=ctx_domain or None,
+        security_score=payload.security_score,
+    )
+    if gemini_reply:
+        wants_fix_help = any(k in lower for k in ("cloudflare", "shield", "waf", "dmarc", "header", "protect", "fix"))
+        return {
+            "reply": gemini_reply,
+            "suggest_booking": wants_fix_help,
+            "quick_replies": ["Contact Team at GrayStrike", "1-Click Cloud Shield", "How do scans work?"],
+            "ai_powered": True,
         }
 
     if any(k in lower for k in ("scan", "score", "check", "verify", "ownership", "dns", "ssl", "https")):

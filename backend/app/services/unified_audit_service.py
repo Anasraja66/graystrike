@@ -10,6 +10,8 @@ Core workflow:
 6. Outputs evidence-based findings, compliance metadata, and explicit scan limitations
 """
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List, Optional, Literal
 import time
 import urllib.parse
@@ -207,6 +209,7 @@ class UnifiedAuditService:
         discovered_endpoints: List[str] = []
         http_telemetry: Dict[str, Any] = {}
         tech_stack: Optional[Dict[str, Any]] = None
+        live_scan_raw: Optional[Dict[str, Any]] = None
 
         if request.scan_mode == "demo":
             scan_mode_label = "SANDBOX_DEMO_SIMULATION"
@@ -236,6 +239,7 @@ class UnifiedAuditService:
                     "error": f"Public website health check could not connect: {scan_err}",
                     "timestamp": time.time(),
                 }
+            live_scan_raw = live_scan
             discovered_findings = live_scan["findings"]
             discovered_endpoints = []
             tech_stack = live_scan.get("tech_stack")
@@ -281,6 +285,7 @@ class UnifiedAuditService:
                     "timestamp": time.time(),
                 }
 
+            live_scan_raw = live_scan
             discovered_findings = live_scan["findings"]
             discovered_endpoints = live_scan["discovered_endpoints"]
             tech_stack = live_scan.get("tech_stack")
@@ -308,6 +313,41 @@ class UnifiedAuditService:
             dependency_findings.extend(dependency_vuln_scanner.scan_package_json(request.package_json_content).get("findings", []))
         if request.requirements_txt_content:
             dependency_findings.extend(dependency_vuln_scanner.scan_requirements_txt(request.requirements_txt_content).get("findings", []))
+
+        # ---------------------------------------------------------
+        # Step 3.5: Stage 2 Context-Aware Selection & Live 44-Agent Execution
+        # ---------------------------------------------------------
+        crawl_data = self._build_agent_crawl_data(url, live_scan_raw, discovered_endpoints, tech_stack)
+        passive_agent_ids = self._load_passive_agent_ids()
+        orchestration_plan = ContextAwareOrchestrator.build_plan(
+            target_url=url,
+            crawl_result=crawl_data,
+            tech_stack=tech_stack,
+            http_telemetry=http_telemetry,
+            discovered_endpoints=discovered_endpoints,
+            available_agent_ids=passive_agent_ids or None,
+            extra_context={
+                "ai_prompt": request.ai_prompt,
+                "has_manifests": bool(request.package_json_content or request.requirements_txt_content),
+                "deep_scan": scan_mode_label == "LIVE_HTTP_EASM_INSPECTION",
+            },
+            enable_llm_rationale=scan_mode_label != "SANDBOX_DEMO_SIMULATION",
+        )
+        micro_exec_count = 0
+        micro_added_count = 0
+        if scan_mode_label == "LIVE_HTTP_EASM_INSPECTION" and live_scan_raw:
+            agent_findings, micro_exec_count = self._execute_stage2_micro_agents(
+                url=url,
+                crawl_data=crawl_data,
+                selected_agent_ids=orchestration_plan.get("selected_agents") or [],
+                existing_findings=discovered_findings,
+            )
+            micro_added_count = len(agent_findings)
+            discovered_findings.extend(agent_findings)
+        orchestration_plan["micro_agents_executed"] = micro_exec_count
+        orchestration_plan["micro_agents_findings_added"] = micro_added_count
+        http_telemetry["micro_agents_executed"] = micro_exec_count
+        http_telemetry["orchestration_plan"] = orchestration_plan
 
         # ---------------------------------------------------------
         # Step 4: Fail-Safe CEGIS Neuro-Symbolic Verification & Repair
@@ -522,22 +562,6 @@ class UnifiedAuditService:
 
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
         attack_graph = FormalAttackPathEngine.generate_attack_graph(remediation_results)
-        orchestration_plan = ContextAwareOrchestrator.build_plan(
-            target_url=url,
-            crawl_result={
-                "endpoints": discovered_endpoints,
-                "headers": http_telemetry,
-            },
-            tech_stack=tech_stack,
-            http_telemetry=http_telemetry,
-            discovered_endpoints=discovered_endpoints,
-            extra_context={
-                "ai_prompt": request.ai_prompt,
-                "has_manifests": bool(request.package_json_content or request.requirements_txt_content),
-                "deep_scan": scan_mode_label == "LIVE_HTTP_EASM_INSPECTION",
-            },
-        )
-        http_telemetry["orchestration_plan"] = orchestration_plan
         comparison = (
             audit_telemetry_store.compute_before_after_comparison(
                 target_domain=domain,
@@ -618,6 +642,165 @@ class UnifiedAuditService:
             owner_user_id=owner_user_id,
         )
         return response_payload
+
+    @staticmethod
+    def _load_passive_agent_ids() -> List[str]:
+        try:
+            import ai_engine.agents.core_agents  # noqa: F401
+            import ai_engine.agents.extended_agents  # noqa: F401
+            import ai_engine.agents.framework_agents  # noqa: F401
+            import ai_engine.agents.easm_agents  # noqa: F401
+            import ai_engine.agents.redteam_agents  # noqa: F401
+            import ai_engine.agents.ai_app_agents  # noqa: F401
+            from ai_engine.agents.base_agent import AgentRegistry
+
+            return [a.id for a in AgentRegistry.list_passive()]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _build_agent_crawl_data(
+        url: str,
+        live_scan: Optional[Dict[str, Any]],
+        discovered_endpoints: List[str],
+        tech_stack: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        scan = live_scan or {}
+        raw_headers = scan.get("response_headers") or {}
+        headers_low = {str(k).lower(): str(v) for k, v in raw_headers.items()}
+        rec_headers = (
+            "Content-Security-Policy",
+            "X-Content-Type-Options",
+            "X-Frame-Options",
+            "Strict-Transport-Security",
+            "Referrer-Policy",
+            "Permissions-Policy",
+        )
+        sec_headers = {h: headers_low[h.lower()] for h in rec_headers if h.lower() in headers_low}
+        missing_headers = [h for h in rec_headers if h.lower() not in headers_low]
+        raw_cookies = scan.get("raw_cookies") or []
+        script_urls = scan.get("script_urls") or []
+        html_snippet = str(scan.get("html_snippet") or "")
+
+        return {
+            "target_url": scan.get("final_url") or url,
+            "endpoints": discovered_endpoints,
+            "api_endpoints": discovered_endpoints,
+            "headers": headers_low,
+            "cookies": raw_cookies,
+            "html_snippet": html_snippet,
+            "js_files": script_urls,
+            "technologies": {str((tech_stack or {}).get("display_name") or "Custom Web App"): "detected"},
+            "pages": [
+                {
+                    "url": scan.get("final_url") or url,
+                    "status_code": int(scan.get("http_status") or 200),
+                    "security_headers": sec_headers,
+                    "missing_security_headers": missing_headers,
+                    "cookies": [{"raw": c} for c in raw_cookies],
+                    "forms": [],
+                    "scripts": script_urls,
+                    "links": discovered_endpoints,
+                }
+            ],
+        }
+
+    @staticmethod
+    def _execute_stage2_micro_agents(
+        *,
+        url: str,
+        crawl_data: Dict[str, Any],
+        selected_agent_ids: List[str],
+        existing_findings: List[Dict[str, Any]],
+    ) -> tuple[List[Dict[str, Any]], int]:
+        """Executes Stage 2 selected passive micro-agents safely inside live Full Site Scans."""
+        # Skip raw transport duplicates already deterministically checked by RealURLScanner
+        scanner_covered_ids = {
+            "security_headers",
+            "cookie_security",
+            "cors_configuration",
+            "tls_configuration",
+            "email_spoofing_dmarc",
+            "waf_origin_leak",
+            "cert_transparency_recon",
+            "cisa_kev_threat_feed",
+        }
+        to_run = [aid for aid in selected_agent_ids if aid not in scanner_covered_ids]
+        if not to_run:
+            return [], 0
+
+        try:
+            from ai_engine.agents.base_agent import AgentRegistry
+        except Exception:
+            return [], 0
+
+        async def _runner() -> tuple[List[Dict[str, Any]], int]:
+            sem = asyncio.Semaphore(24)
+
+            async def _run_one(aid: str) -> tuple[bool, List[Dict[str, Any]]]:
+                agent = AgentRegistry.get(aid)
+                if not agent:
+                    return False, []
+                async with sem:
+                    try:
+                        res = await asyncio.wait_for(agent.assess(url, crawl_data), timeout=0.9)
+                        return True, [f.model_dump() for f in (res.findings or [])]
+                    except Exception:
+                        return False, []
+
+            tasks = [asyncio.create_task(_run_one(aid)) for aid in to_run]
+            done, pending = await asyncio.wait(tasks, timeout=2.5)
+            for task in pending:
+                task.cancel()
+            ran = 0
+            raw_list: List[Dict[str, Any]] = []
+            for task in done:
+                try:
+                    ok, items = task.result()
+                    if ok:
+                        ran += 1
+                    raw_list.extend(items)
+                except Exception:
+                    pass
+            return raw_list, ran
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(lambda: asyncio.run(_runner()))
+                raw_findings, ran_count = future.result(timeout=4.0)
+        except Exception:
+            return [], 0
+
+        existing_cwes = {str(f.get("cwe") or "").upper() for f in existing_findings if f.get("cwe")}
+        normalized: List[Dict[str, Any]] = []
+        seen_new = set()
+        for item in raw_findings:
+            cwe = str(item.get("cwe_id") or item.get("cwe") or "CWE-16").upper()
+            loc = str(item.get("affected_asset") or url).strip()
+            if cwe in existing_cwes or (cwe, loc) in seen_new:
+                continue
+            seen_new.add((cwe, loc))
+            sev = str(item.get("severity") or "MEDIUM").upper()
+            if sev not in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}:
+                sev = "MEDIUM"
+            normalized.append(
+                {
+                    "cwe": cwe,
+                    "title": str(item.get("title") or "Micro-Agent Security Finding"),
+                    "severity": sev,
+                    "cvss": round(float(item.get("risk_score") or 0.5) * 10.0, 1),
+                    "location": loc,
+                    "confidence": float(item.get("confidence") or 0.78),
+                    "reproduction_curl": item.get("reproduction_curl"),
+                    "evidence": {
+                        "observed_header": str(item.get("observed_insecure_behavior") or item.get("evidence_summary") or ""),
+                        "note": str(item.get("evidence_summary") or ""),
+                    },
+                    "recommended_fix": str(item.get("remediation_guidance") or "Apply recommended remediation controls."),
+                    "source_agent": "stage2_micro_agent",
+                }
+            )
+        return normalized, ran_count
 
     @staticmethod
     def _compute_security_score(

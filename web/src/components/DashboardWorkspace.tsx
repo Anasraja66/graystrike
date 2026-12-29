@@ -176,6 +176,9 @@ type AuditResult = {
   orchestration_plan?: {
     orchestrator_stage?: string;
     strategy?: string;
+    llm_powered?: boolean;
+    micro_agents_executed?: number;
+    micro_agents_findings_added?: number;
     site_profile?: string;
     primary_stack?: string;
     detected_badges?: string[];
@@ -1815,6 +1818,9 @@ export default function DashboardWorkspace() {
                       <span className="gs-pill gs-pill-green">
                         {auditResult.orchestration_plan.selected_agent_count ?? 0} Selected ·{" "}
                         {auditResult.orchestration_plan.skipped_agent_count ?? 0} Skipped
+                        {auditResult.orchestration_plan.micro_agents_executed
+                          ? ` · ${auditResult.orchestration_plan.micro_agents_executed} Agents Executed Live`
+                          : ""}
                       </span>
                     </div>
                     <p style={{ marginTop: "4px" }}>{auditResult.orchestration_plan.plain_summary}</p>

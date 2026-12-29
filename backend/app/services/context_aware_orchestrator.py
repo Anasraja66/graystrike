@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from backend.app.services.gemini_client import GeminiClient
+
 
 @dataclass(frozen=True)
 class OrchestrationGroup:
@@ -290,6 +292,7 @@ class ContextAwareOrchestrator:
         discovered_endpoints: Optional[Iterable[str]] = None,
         available_agent_ids: Optional[Iterable[str]] = None,
         extra_context: Optional[Dict[str, Any]] = None,
+        enable_llm_rationale: bool = False,
     ) -> Dict[str, Any]:
         """Builds an adaptive orchestration plan selecting only relevant tests for this site."""
         profile = cls.extract_site_signals(
@@ -353,10 +356,21 @@ class ContextAwareOrchestrator:
             f"{len(selected_agents_ordered)} relevant checks across {len(selected_groups)} test areas "
             f"({active_titles}), while skipping {len(skipped_agents)} non-applicable checks to avoid noise."
         )
+        llm_powered = False
+        if enable_llm_rationale and GeminiClient.is_configured():
+            ai_note = GeminiClient.synthesize_orchestration_rationale(
+                site_profile=profile["display_name"],
+                selected_titles=[g["title"] for g in selected_groups],
+                skipped_titles=[g["title"] for g in skipped_groups],
+            )
+            if ai_note:
+                plain_summary = ai_note
+                llm_powered = True
 
         return {
             "orchestrator_stage": "STAGE_2_CONTEXT_AWARE_AI",
             "strategy": "ADAPTIVE_SITE_SIGNAL_ROUTING",
+            "llm_powered": llm_powered,
             "site_profile": profile["display_name"],
             "primary_stack": profile["primary_stack"],
             "capabilities": caps,

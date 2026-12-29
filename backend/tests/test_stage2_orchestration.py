@@ -117,3 +117,80 @@ def test_unified_audit_service_emits_orchestration_plan():
     assert "llm_prompt_injection_guard" in plan["selected_agents"]
     assert plan["selected_agent_count"] > 0
     assert res["http_telemetry"]["orchestration_plan"]["selected_agent_count"] == plan["selected_agent_count"]
+
+
+def test_unified_audit_executes_selected_micro_agents_on_live_full_scan():
+    from unittest.mock import MagicMock, patch
+    import httpx
+
+    svc = UnifiedAuditService()
+    fake_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    resp = MagicMock(spec=httpx.Response)
+    resp.is_redirect = False
+    resp.status_code = 200
+    resp.headers = httpx.Headers([
+        ("strict-transport-security", "max-age=31536000"),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("content-security-policy", "default-src 'self'"),
+        ("referrer-policy", "strict-origin-when-cross-origin"),
+        ("permissions-policy", "camera=()"),
+        ("x-powered-by", "Next.js"),
+    ])
+    resp.text = "<html><body><script src='/_next/static/app.js'></script><a href='/api/chat'>AI Bot</a></body></html>"
+
+    empty_resp = MagicMock(spec=httpx.Response)
+    empty_resp.is_redirect = False
+    empty_resp.status_code = 404
+    empty_resp.headers = httpx.Headers([])
+    empty_resp.text = ""
+
+    with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=fake_dns):
+        with patch.object(
+            svc.url_scanner,
+            "_check_tls_certificate",
+            return_value=({"tls_version": "TLSv1.3", "ssl_expires_in_days": 90, "ssl_valid": True}, None),
+        ):
+            with patch("backend.app.services.real_url_scanner.dns.resolver.Resolver.resolve", side_effect=Exception("NX")):
+                with patch("backend.app.services.real_url_scanner.httpx.Client") as mock_client_cls:
+                    mock_client = mock_client_cls.return_value.__enter__.return_value
+                    mock_client.get.side_effect = [resp] + [empty_resp] * 25
+                    res = svc.run_url_security_audit(
+                        AuditRequest(
+                            target_url="https://nextjs-app.example.co.uk",
+                            scan_mode="live",
+                            require_verified_domain=False,
+                        )
+                    )
+
+    assert res["scan_mode"] == "LIVE_HTTP_EASM_INSPECTION"
+    assert res["http_telemetry"]["micro_agents_executed"] > 0
+    assert res["orchestration_plan"]["micro_agents_executed"] > 0
+
+
+def test_gemini_client_handles_support_chat_with_fallback(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from unittest.mock import AsyncMock, patch
+    from backend.app.api.v1 import audit as audit_api
+
+    test_app = FastAPI()
+    test_app.include_router(audit_api.router, prefix="/api/v1")
+    client = TestClient(test_app)
+
+    with patch("backend.app.services.gemini_client.GeminiClient.generate_support_reply", new=AsyncMock(return_value="Gemini live answer for your site.")):
+        resp = client.post(
+            "/api/v1/audit/support-chat",
+            json={"message": "What does HTTPS Shield protect against?", "current_domain": "elixlumi.com", "security_score": 88},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Gemini live answer for your site."
+    assert resp.json()["ai_powered"] is True
+
+    with patch("backend.app.services.gemini_client.GeminiClient.generate_support_reply", new=AsyncMock(return_value=None)):
+        fallback = client.post(
+            "/api/v1/audit/support-chat",
+            json={"message": "How do I scan my website?"},
+        )
+    assert fallback.status_code == 200
+    assert "Website Health Check" in fallback.json()["reply"]

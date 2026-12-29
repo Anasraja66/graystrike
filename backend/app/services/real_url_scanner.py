@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import email.utils
 import re
 import socket
+import re
 import ssl
 import time
 import urllib.parse
@@ -284,6 +285,8 @@ class RealURLScanner:
             for k, v in dict(response.headers).items()
         }
 
+        script_urls = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', bounded_html_body, re.I)[:40]
+
         return {
             "scan_mode": "LIVE_HTTP_EASM_INSPECTION" if include_sensitive_probes else "PUBLIC_QUICK_HEALTH_CHECK",
             "authenticated_scan": bool(safe_auth),
@@ -298,6 +301,9 @@ class RealURLScanner:
             "is_https": is_https,
             "tls_telemetry": tls_info,
             "response_headers": safe_response_headers,
+            "raw_cookies": raw_cookies,
+            "html_snippet": bounded_html_body[:32_768],
+            "script_urls": script_urls,
             "discovered_endpoints": discovered_endpoints,
             "findings": findings,
             "scan_duration_seconds": round(time.time() - t_start, 3),
