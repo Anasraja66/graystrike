@@ -170,6 +170,28 @@ type AuditResult = {
     } | null;
   };
   discovered_endpoints?: string[];
+  orchestration_plan?: {
+    orchestrator_stage?: string;
+    strategy?: string;
+    site_profile?: string;
+    primary_stack?: string;
+    detected_badges?: string[];
+    selected_agent_count?: number;
+    skipped_agent_count?: number;
+    plain_summary?: string;
+    selected_groups?: Array<{
+      key: string;
+      title: string;
+      reason: string;
+      agent_count: number;
+    }>;
+    skipped_groups?: Array<{
+      key: string;
+      title: string;
+      reason: string;
+      agent_count: number;
+    }>;
+  } | null;
   attack_graph?: {
     total_paths?: number;
     critical_choke_point?: {
@@ -1648,6 +1670,64 @@ export default function DashboardWorkspace() {
                     {(auditResult.discovered_endpoints || []).length > 0 && (
                       <p style={{ marginTop: "8px", fontSize: "12.5px", color: "var(--ink-muted)", wordBreak: "break-word" }}>
                         <strong>Sample Mapped Routes:</strong> {(auditResult.discovered_endpoints || []).slice(0, 8).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {auditResult.orchestration_plan && (
+                  <div className="gs-finding-item" style={{ background: "#f7fcf9", borderColor: "#bbf7d0" }}>
+                    <div className="gs-finding-head">
+                      <h3>AI Tailored Test Plan — Automatically Matched to Your Site</h3>
+                      <span className="gs-pill gs-pill-green">
+                        {auditResult.orchestration_plan.selected_agent_count ?? 0} Selected ·{" "}
+                        {auditResult.orchestration_plan.skipped_agent_count ?? 0} Skipped
+                      </span>
+                    </div>
+                    <p style={{ marginTop: "4px" }}>{auditResult.orchestration_plan.plain_summary}</p>
+                    {(auditResult.orchestration_plan.detected_badges || []).length > 0 && (
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        {(auditResult.orchestration_plan.detected_badges || []).map((badge) => (
+                          <span className="gs-pill gs-pill-green" key={badge}>
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {(auditResult.orchestration_plan.selected_groups || []).length > 0 && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
+                          gap: "8px",
+                          marginTop: "10px",
+                        }}
+                      >
+                        {(auditResult.orchestration_plan.selected_groups || []).map((grp) => (
+                          <div
+                            key={grp.key}
+                            style={{
+                              background: "#ffffff",
+                              border: "1px solid #d1fae5",
+                              borderRadius: "10px",
+                              padding: "10px 12px",
+                            }}
+                          >
+                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#052e16" }}>
+                              {grp.title} ({grp.agent_count})
+                            </div>
+                            <div style={{ fontSize: "12px", color: "#374151", marginTop: "3px" }}>{grp.reason}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {(auditResult.orchestration_plan.skipped_groups || []).length > 0 && (
+                      <p style={{ marginTop: "10px", fontSize: "12px", color: "var(--ink-muted)" }}>
+                        <strong>Skipped non-applicable tests:</strong>{" "}
+                        {(auditResult.orchestration_plan.skipped_groups || [])
+                          .map((grp) => `${grp.title}`)
+                          .join(", ")}{" "}
+                        (not detected on this website).
                       </p>
                     )}
                   </div>

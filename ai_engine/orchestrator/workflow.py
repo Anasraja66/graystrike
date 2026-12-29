@@ -10,7 +10,9 @@ from langgraph.graph import StateGraph, END
 from ai_engine.orchestrator.state import ScanState
 from ai_engine.agents.crawler_agent import CrawlerAgent
 from ai_engine.agents.base_agent import AgentRegistry
+from backend.app.services.context_aware_orchestrator import ContextAwareOrchestrator
 from backend.app.services.scope_service import ScopeEnforcer
+from backend.app.services.tech_stack_detector import TechStackDetector
 
 
 # Node 1: Authorization Gate
@@ -61,9 +63,9 @@ async def reconnaissance(state: ScanState) -> Dict[str, Any]:
     }
 
 
-# Node 3: Agent Selection
+# Node 3: Context-Aware Agent Selection (Stage 2 AI Orchestration)
 async def agent_selection(state: ScanState) -> Dict[str, Any]:
-    """Select the appropriate micro-agents from registry."""
+    """Inspect site stack & crawl telemetry before selecting relevant security agents."""
     if state.get("status") == "failed":
         return state
 
@@ -76,17 +78,33 @@ async def agent_selection(state: ScanState) -> Dict[str, Any]:
     import ai_engine.agents.ai_app_agents  # noqa: F401
 
     passive_agents = AgentRegistry.list_passive()
-    selected_agent_ids = [a.id for a in passive_agents]
+    passive_ids = [a.id for a in passive_agents]
+    crawl_data = state.get("crawl_result") or {}
+    tech_stack = TechStackDetector.detect(
+        resp_headers=crawl_data.get("headers") or {},
+        raw_set_cookies=crawl_data.get("cookies") or [],
+        html_body=str(crawl_data.get("html_snippet") or ""),
+    )
+
+    plan = ContextAwareOrchestrator.build_plan(
+        target_url=state["target_url"],
+        crawl_result=crawl_data,
+        tech_stack=tech_stack,
+        discovered_endpoints=crawl_data.get("endpoints") or [],
+        available_agent_ids=passive_ids,
+        extra_context={"deep_scan": bool(crawl_data.get("endpoints"))},
+    )
 
     return {
-        "selected_agents": selected_agent_ids,
-        "current_stage": "agent_execution"
+        "selected_agents": plan["selected_agents"] or passive_ids,
+        "orchestration_plan": plan,
+        "current_stage": "agent_execution",
     }
 
 
-# Node 4: Run Security Agents
+# Node 4: Run Security Agents Concurrently
 async def run_security_agents(state: ScanState) -> Dict[str, Any]:
-    """Execute all selected security agents against discovered assets."""
+    """Execute the context-selected passive security agents concurrently."""
     if state.get("status") == "failed":
         return state
 
@@ -96,26 +114,31 @@ async def run_security_agents(state: ScanState) -> Dict[str, Any]:
 
     all_findings = []
     agent_results = {}
+    semaphore = asyncio.Semaphore(8)
 
-    for agent_id in selected_ids:
+    async def _run_one(agent_id: str) -> tuple[str, Dict[str, Any], list]:
         agent = AgentRegistry.get(agent_id)
         if not agent:
-            continue
+            return agent_id, {"success": False, "error": "Agent not registered"}, []
+        async with semaphore:
+            try:
+                res = await agent.assess(target_url, crawl_data)
+                return (
+                    agent_id,
+                    {
+                        "success": res.success,
+                        "findings_count": len(res.findings),
+                        "observations": res.observations,
+                    },
+                    [f.model_dump() for f in res.findings],
+                )
+            except Exception as exc:
+                return agent_id, {"success": False, "error": str(exc)}, []
 
-        try:
-            res = await agent.assess(target_url, crawl_data)
-            agent_results[agent_id] = {
-                "success": res.success,
-                "findings_count": len(res.findings),
-                "observations": res.observations
-            }
-            for f in res.findings:
-                all_findings.append(f.model_dump())
-        except Exception as e:
-            agent_results[agent_id] = {
-                "success": False,
-                "error": str(e)
-            }
+    executions = await asyncio.gather(*[_run_one(aid) for aid in selected_ids])
+    for agent_id, meta, findings in executions:
+        agent_results[agent_id] = meta
+        all_findings.extend(findings)
 
     # Phase: Playwright Browser Evidence Verification
     verified_findings = []

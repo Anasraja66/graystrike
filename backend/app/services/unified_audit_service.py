@@ -34,6 +34,7 @@ from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.formal_attack_graph import FormalAttackPathEngine
 from backend.app.services.tech_stack_detector import TechStackDetector
+from backend.app.services.context_aware_orchestrator import ContextAwareOrchestrator
 from backend.app.services.agent_injection_defense import (
     CaMeLCapabilityGuard,
     CapabilityTaggedValue,
@@ -58,6 +59,7 @@ class AuditRequest(BaseModel):
     protected_paths: Optional[List[str]] = None
     package_json_content: Optional[str] = None
     requirements_txt_content: Optional[str] = None
+    ai_prompt: Optional[str] = None
 
 
 class UnifiedAuditService:
@@ -503,6 +505,22 @@ class UnifiedAuditService:
 
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
         attack_graph = FormalAttackPathEngine.generate_attack_graph(remediation_results)
+        orchestration_plan = ContextAwareOrchestrator.build_plan(
+            target_url=url,
+            crawl_result={
+                "endpoints": discovered_endpoints,
+                "headers": http_telemetry,
+            },
+            tech_stack=tech_stack,
+            http_telemetry=http_telemetry,
+            discovered_endpoints=discovered_endpoints,
+            extra_context={
+                "ai_prompt": request.ai_prompt,
+                "has_manifests": bool(request.package_json_content or request.requirements_txt_content),
+                "deep_scan": scan_mode_label == "LIVE_HTTP_EASM_INSPECTION",
+            },
+        )
+        http_telemetry["orchestration_plan"] = orchestration_plan
         comparison = (
             audit_telemetry_store.compute_before_after_comparison(
                 target_domain=domain,
@@ -522,6 +540,7 @@ class UnifiedAuditService:
             "security_score": security_score,
             "risk_band": risk_band,
             "comparison": comparison,
+            "orchestration_plan": orchestration_plan,
             "domain_verification": domain_verif_status,
             "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
             "audit_duration_seconds": elapsed_sec,

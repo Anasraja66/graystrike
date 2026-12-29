@@ -231,4 +231,82 @@ describe("GrayStrike Next.js App", () => {
 
     await waitFor(() => expect(screen.getByText(/Ticket tkt_chat123 confirmed/i)).toBeInTheDocument());
   });
+
+  it("renders Stage 2 AI Tailored Test Plan card after dashboard audit response", async () => {
+    window.sessionStorage.setItem("gs_access_token", "test-token");
+    window.sessionStorage.setItem(
+      "gs_auth_user",
+      JSON.stringify({ id: "u1", email: "owner@company.co.uk", org_name: "Test Co", role: "owner" }),
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/audit/run-url-audit")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            audit_id: "aud-stage2",
+            status: "AUDIT_COMPLETE_REMEDIATED",
+            scan_mode: "PUBLIC_QUICK_HEALTH_CHECK",
+            target_url: "https://example.co.uk",
+            target_domain: "example.co.uk",
+            audit_duration_seconds: 0.4,
+            findings_count: 1,
+            security_score: 88,
+            risk_band: "PROTECTED",
+            orchestration_plan: {
+              orchestrator_stage: "STAGE_2_CONTEXT_AWARE_AI",
+              site_profile: "Next.js Web App",
+              detected_badges: ["Stack: Next.js Web App", "AI / Chatbot Signals"],
+              selected_agent_count: 19,
+              skipped_agent_count: 8,
+              plain_summary: "GrayStrike profiled Next.js Web App and automatically prioritized 19 relevant checks.",
+              selected_groups: [
+                {
+                  key: "ai_and_chatbot_guard",
+                  title: "AI Chatbot & Prompt-Injection Guard",
+                  reason: "Detected AI assistant, chatbot, or LLM API endpoints.",
+                  agent_count: 1,
+                },
+              ],
+              skipped_groups: [
+                {
+                  key: "graphql_audit",
+                  title: "GraphQL Introspection Guard",
+                  reason: "Skipped GraphQL introspection check.",
+                  agent_count: 1,
+                },
+              ],
+            },
+            findings: [],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          logs: [],
+          requests: [],
+          monitors: [],
+          alerts: [],
+          unacknowledged_count: 0,
+          email: "owner@company.co.uk",
+          org_name: "Test Co",
+          role: "owner",
+        }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DashboardWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: /^Check Website$/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /AI Tailored Test Plan — Automatically Matched to Your Site/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/19 Selected · 8 Skipped/i)).toBeInTheDocument();
+    expect(screen.getByText(/AI Chatbot & Prompt-Injection Guard \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Skipped non-applicable tests:/i)).toBeInTheDocument();
+  });
 });

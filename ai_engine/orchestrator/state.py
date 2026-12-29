@@ -17,6 +17,7 @@ class ScanState(TypedDict):
 
     # Recon data
     crawl_result: Optional[Dict[str, Any]]
+    orchestration_plan: Optional[Dict[str, Any]]
 
     # Agents execution
     selected_agents: List[str]
