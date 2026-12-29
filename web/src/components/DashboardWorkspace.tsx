@@ -1365,6 +1365,9 @@ export default function DashboardWorkspace() {
               {scanLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
               Check My Website
             </button>
+            <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={handleSignOut}>
+              <LogOut size={14} aria-hidden="true" /> Sign Out
+            </button>
           </div>
         </div>
 
