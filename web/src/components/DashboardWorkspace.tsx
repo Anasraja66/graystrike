@@ -108,6 +108,9 @@ type AuditFinding = {
   severity: string;
   location: string;
   smt_verified?: boolean;
+  validation_status?: string;
+  validation_confidence?: number;
+  validation_summary?: string;
   evidence?: {
     observed_header?: string;
     note?: string;
@@ -192,6 +195,15 @@ type AuditResult = {
       agent_count: number;
     }>;
   } | null;
+  autonomous_validation?: {
+    stage?: string;
+    total_evaluated?: number;
+    confirmed_count?: number;
+    probable_count?: number;
+    low_confidence_count?: number;
+    average_confidence?: number;
+    plain_summary?: string;
+  } | null;
   attack_graph?: {
     total_paths?: number;
     critical_choke_point?: {
@@ -217,6 +229,29 @@ type MonitorRecord = {
   next_run_at?: number | null;
   last_score?: number | null;
   last_status?: string;
+  last_drift_summary?: {
+    has_baseline?: boolean;
+    newly_introduced?: Array<{ cwe: string; title: string }>;
+    auto_resolved?: Array<{ cwe: string; title: string }>;
+    drift_status?: string;
+  } | null;
+};
+
+type VerificationReport = {
+  verdict: string;
+  target_domain: string;
+  score_before: number;
+  score_after: number;
+  score_delta: number;
+  resolution_rate_pct: number;
+  verified_fixed_count: number;
+  still_open_count: number;
+  new_regressions_count: number;
+  auto_alerts_resolved?: number;
+  summary: string;
+  verified_fixed: Array<{ cwe: string; title: string; severity: string }>;
+  still_open: Array<{ cwe: string; title: string; severity: string; current_evidence?: string }>;
+  new_regressions: Array<{ cwe: string; title: string; severity: string }>;
 };
 
 type MonitorAlertRecord = {
@@ -270,6 +305,8 @@ export default function DashboardWorkspace() {
   const [scanStatusMsg, setScanStatusMsg] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(null);
   const [authScanOpen, setAuthScanOpen] = useState(false);
   const [authHeaderType, setAuthHeaderType] = useState<"cookie" | "authorization" | "x-api-key">("cookie");
   const [authHeaderValue, setAuthHeaderValue] = useState("");
@@ -500,6 +537,7 @@ export default function DashboardWorkspace() {
     setScanUrl(normalized);
     setScanLoading(true);
     setChallenge(null);
+    setVerifyReport(null);
     setTeamTicketResult(null);
     setTeamError("");
     setScanStatusMsg(
@@ -618,6 +656,38 @@ export default function DashboardWorkspace() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleSignOut, loadLogs]);
+
+  async function verifyRemediationNow() {
+    if (!auditResult?.audit_id) return;
+    setVerifyLoading(true);
+    setScanStatusMsg(`Re-testing ${auditResult.target_domain} live to verify which fixes worked...`);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/audit/${auditResult.audit_id}/verify-remediation`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setScanStatusMsg(typeof data?.detail === "string" ? data.detail : "Could not run live fix verification.");
+        return;
+      }
+      setVerifyReport(data as VerificationReport);
+      if (data?.new_audit) {
+        setAuditResult({
+          ...(data.new_audit as AuditResult),
+          findings: Array.isArray(data.new_audit?.findings) ? data.new_audit.findings : [],
+        });
+      }
+      setScanStatusMsg(String(data?.summary || "Live fix verification complete."));
+      if (token) loadLogs(token);
+    } finally {
+      setVerifyLoading(false);
+    }
+  }
 
   async function confirmDomainAndScan() {
     if (!challenge) return;
@@ -1613,6 +1683,16 @@ export default function DashboardWorkspace() {
                     <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
                       {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
                     </button>
+                    {auditResult.audit_id && (
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        disabled={verifyLoading}
+                        onClick={() => void verifyRemediationNow()}
+                      >
+                        {verifyLoading ? "Verifying Fixes..." : "Verify Fix Live"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="gs-btn gs-btn-light-outline gs-btn-sm"
@@ -1641,6 +1721,59 @@ export default function DashboardWorkspace() {
                 </div>
 
                 {/* Priority Choke-Point Fix & Deep App Crawl Summary */}
+                {verifyReport && (
+                  <div
+                    className="gs-finding-item"
+                    style={{
+                      background: verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "#ecfdf5" : "#fffbeb",
+                      borderColor: verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "#34d399" : "#f59e0b",
+                    }}
+                  >
+                    <div className="gs-finding-head">
+                      <h3>Stage 3 Autonomous Fix Verification · {verifyReport.target_domain}</h3>
+                      <span className={`gs-pill ${verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "gs-pill-green" : "gs-pill-amber"}`}>
+                        {verifyReport.score_before}/100 → {verifyReport.score_after}/100 ({verifyReport.score_delta >= 0 ? `+${verifyReport.score_delta}` : verifyReport.score_delta})
+                      </span>
+                    </div>
+                    <p style={{ marginTop: "4px" }}>{verifyReport.summary}</p>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                      {verifyReport.verified_fixed.map((item) => (
+                        <span className="gs-pill gs-pill-green" key={`fixed-${item.cwe}`}>
+                          FIXED · {item.title}
+                        </span>
+                      ))}
+                      {verifyReport.still_open.map((item) => (
+                        <span className="gs-pill gs-pill-amber" key={`open-${item.cwe}`}>
+                          STILL OPEN · {item.title}
+                        </span>
+                      ))}
+                      {verifyReport.new_regressions.map((item) => (
+                        <span className="gs-pill gs-pill-red" key={`reg-${item.cwe}`}>
+                          NEW · {item.title}
+                        </span>
+                      ))}
+                    </div>
+                    {Boolean(verifyReport.auto_alerts_resolved && verifyReport.auto_alerts_resolved > 0) && (
+                      <p style={{ marginTop: "6px", fontSize: "12.5px", color: "#065f46" }}>
+                        Auto-resolved {verifyReport.auto_alerts_resolved} open 24/7 monitoring alert(s).
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {auditResult.autonomous_validation && (
+                  <div className="gs-finding-item" style={{ background: "#f8fafc", borderColor: "#cbd5e1" }}>
+                    <div className="gs-finding-head">
+                      <h3>Autonomous Validation &amp; Confidence</h3>
+                      <span className="gs-pill gs-pill-green">
+                        {Math.round((auditResult.autonomous_validation.average_confidence ?? 1) * 100)}% Confidence ·{" "}
+                        {auditResult.autonomous_validation.confirmed_count ?? 0} Proof-Verified
+                      </span>
+                    </div>
+                    <p style={{ marginTop: "4px" }}>{auditResult.autonomous_validation.plain_summary}</p>
+                  </div>
+                )}
+
                 {auditResult.attack_graph?.critical_choke_point && (
                   <div className="gs-finding-item" style={{ background: "var(--amber-soft)", borderColor: "#f59e0b" }}>
                     <div className="gs-finding-head">
@@ -2290,6 +2423,16 @@ export default function DashboardWorkspace() {
                         Target minimum score: <strong>{mon.alert_threshold_score}/100</strong>
                         {mon.next_run_at ? ` · Next scheduled check: ${new Date(mon.next_run_at * 1000).toLocaleString()}` : ""}
                       </p>
+                      {mon.last_drift_summary?.has_baseline && (
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
+                          <span className="gs-pill gs-pill-green">
+                            Auto-Resolved: {(mon.last_drift_summary.auto_resolved || []).length}
+                          </span>
+                          <span className={`gs-pill ${(mon.last_drift_summary.newly_introduced || []).length > 0 ? "gs-pill-red" : "gs-pill-green"}`}>
+                            New Drift Gaps: {(mon.last_drift_summary.newly_introduced || []).length}
+                          </span>
+                        </div>
+                      )}
                       <div className="gs-action-row" style={{ marginTop: "6px" }}>
                         <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" disabled={monLoading} onClick={() => handleRunMonitorNow(mon.monitor_id)}>
                           Run Check Now

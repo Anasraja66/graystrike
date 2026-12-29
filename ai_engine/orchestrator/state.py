@@ -22,6 +22,7 @@ class ScanState(TypedDict):
     # Agents execution
     selected_agents: List[str]
     agent_results: Dict[str, Any]
+    autonomous_validation: Optional[Dict[str, Any]]
 
     # Findings
     candidate_findings: List[Dict[str, Any]]

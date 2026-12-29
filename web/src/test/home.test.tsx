@@ -309,4 +309,108 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByText(/AI Chatbot & Prompt-Injection Guard \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Skipped non-applicable tests:/i)).toBeInTheDocument();
   });
+
+  it("runs Stage 3 Verify Fix Live and renders Before vs After remediation proof", async () => {
+    window.sessionStorage.setItem("gs_access_token", "test-token");
+    window.sessionStorage.setItem(
+      "gs_auth_user",
+      JSON.stringify({ id: "u1", email: "owner@company.co.uk", org_name: "Test Co", role: "owner" }),
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/audit/run-url-audit")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            audit_id: "aud-initial-1",
+            status: "AUDIT_COMPLETE_WITH_UNVERIFIED_ITEMS",
+            scan_mode: "PUBLIC_QUICK_HEALTH_CHECK",
+            target_url: "https://example.co.uk",
+            target_domain: "example.co.uk",
+            audit_duration_seconds: 0.3,
+            findings_count: 1,
+            security_score: 70,
+            risk_band: "SOME_RISKS_FOUND",
+            autonomous_validation: {
+              stage: "STAGE_3_AUTONOMOUS_VALIDATION",
+              confirmed_count: 1,
+              average_confidence: 0.93,
+              plain_summary: "Autonomously validated 1/1 issue(s) with direct live or Z3 proof (average confidence 93%).",
+            },
+            findings: [],
+          }),
+        } as Response;
+      }
+      if (url.includes("/verify-remediation")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            verdict: "ALL_ISSUES_VERIFIED_FIXED",
+            target_domain: "example.co.uk",
+            score_before: 70,
+            score_after: 100,
+            score_delta: 30,
+            resolution_rate_pct: 100,
+            verified_fixed_count: 1,
+            still_open_count: 0,
+            new_regressions_count: 0,
+            auto_alerts_resolved: 1,
+            summary: "All 1 previous issue(s) are verified fixed live! Score improved 70/100 -> 100/100 (+30).",
+            verified_fixed: [{ cwe: "CWE-693", title: "Missing browser script-blocking shield", severity: "MEDIUM" }],
+            still_open: [],
+            new_regressions: [],
+            new_audit: {
+              audit_id: "aud-after-2",
+              status: "AUDIT_COMPLETE_REMEDIATED",
+              scan_mode: "PUBLIC_QUICK_HEALTH_CHECK",
+              target_url: "https://example.co.uk",
+              target_domain: "example.co.uk",
+              audit_duration_seconds: 0.2,
+              findings_count: 0,
+              security_score: 100,
+              risk_band: "PROTECTED",
+              autonomous_validation: {
+                stage: "STAGE_3_AUTONOMOUS_VALIDATION",
+                confirmed_count: 0,
+                average_confidence: 1,
+                plain_summary: "Zero active gaps confirmed—every check passed live autonomous validation.",
+              },
+              findings: [],
+            },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          logs: [],
+          requests: [],
+          monitors: [],
+          alerts: [],
+          unacknowledged_count: 0,
+          email: "owner@company.co.uk",
+          org_name: "Test Co",
+          role: "owner",
+        }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DashboardWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: /^Check Website$/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /Autonomous Validation & Confidence/i })).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Verify Fix Live/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /Stage 3 Autonomous Fix Verification · example\.co\.uk/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/70\/100 → 100\/100 \(\+30\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/FIXED · Missing browser script-blocking shield/i)).toBeInTheDocument();
+    expect(screen.getByText(/Auto-resolved 1 open 24\/7 monitoring alert\(s\)\./i)).toBeInTheDocument();
+  });
 });

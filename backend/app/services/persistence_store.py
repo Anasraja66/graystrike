@@ -268,6 +268,24 @@ class PersistenceStore:
             rows = query.order_by(desc(AuditLogRow.timestamp)).limit(safe_limit).all()
             return [json.loads(r.payload_json) for r in rows]
 
+    def get_audit_by_id(
+        self,
+        audit_id: str,
+        owner_org_id: Optional[str] = None,
+        allow_public: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(AuditLogRow, audit_id)
+            if not row:
+                return None
+            if owner_org_id is not None:
+                allowed = {owner_org_id}
+                if allow_public:
+                    allowed.add("public")
+                if row.owner_org_id not in allowed:
+                    raise PermissionError("Audit record belongs to a different organization.")
+            return json.loads(row.payload_json)
+
     def update_audit_decision(
         self,
         audit_id: str,
@@ -501,6 +519,30 @@ class PersistenceStore:
             row.payload_json = json.dumps(payload)
             db.commit()
             return payload
+
+    def ack_domain_alerts(self, owner_org_id: str, target_domain: str) -> int:
+        """Marks unacknowledged alerts on a domain as resolved after Stage 3 verifies remediation."""
+        resolved = 0
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(MonitorAlertRow)
+                .filter(
+                    MonitorAlertRow.owner_org_id == owner_org_id,
+                    MonitorAlertRow.target_domain == target_domain,
+                    MonitorAlertRow.acknowledged == False,
+                )
+                .all()
+            )
+            for row in rows:
+                payload = json.loads(row.payload_json)
+                payload["acknowledged"] = True
+                payload["auto_resolved_by"] = "STAGE_3_REMEDIATION_VERIFIER"
+                row.acknowledged = True
+                row.payload_json = json.dumps(payload)
+                resolved += 1
+            if resolved:
+                db.commit()
+        return resolved
 
     def clear_all_monitors(self) -> None:
         with self._lock, self.SessionLocal() as db:

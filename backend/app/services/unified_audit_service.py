@@ -35,6 +35,7 @@ from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.formal_attack_graph import FormalAttackPathEngine
 from backend.app.services.tech_stack_detector import TechStackDetector
 from backend.app.services.context_aware_orchestrator import ContextAwareOrchestrator
+from backend.app.services.autonomous_stage3_engine import AutonomousStage3Engine
 from backend.app.services.agent_injection_defense import (
     CaMeLCapabilityGuard,
     CapabilityTaggedValue,
@@ -503,6 +504,22 @@ class UnifiedAuditService:
             "rollback_command": f"git branch -D {pr_branch}",
         }
 
+        stage3_validation = AutonomousStage3Engine.validate_findings(
+            remediation_results,
+            http_telemetry=http_telemetry,
+            scan_mode=scan_mode_label,
+        )
+        remediation_results = stage3_validation["validated_findings"]
+        autonomous_validation = {
+            "stage": stage3_validation["stage"],
+            "total_evaluated": stage3_validation["total_evaluated"],
+            "confirmed_count": stage3_validation["confirmed_count"],
+            "probable_count": stage3_validation["probable_count"],
+            "low_confidence_count": stage3_validation["low_confidence_count"],
+            "average_confidence": stage3_validation["average_confidence"],
+            "plain_summary": stage3_validation["plain_summary"],
+        }
+
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
         attack_graph = FormalAttackPathEngine.generate_attack_graph(remediation_results)
         orchestration_plan = ContextAwareOrchestrator.build_plan(
@@ -541,6 +558,7 @@ class UnifiedAuditService:
             "risk_band": risk_band,
             "comparison": comparison,
             "orchestration_plan": orchestration_plan,
+            "autonomous_validation": autonomous_validation,
             "domain_verification": domain_verif_status,
             "evaluation_mode": "EVIDENCE_BASED_DETERMINISTIC_QUORUM",
             "audit_duration_seconds": elapsed_sec,

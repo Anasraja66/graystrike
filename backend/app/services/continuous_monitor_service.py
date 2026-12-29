@@ -14,6 +14,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.domain_verification import domain_verification_service
+from backend.app.services.autonomous_stage3_engine import AutonomousStage3Engine
 from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
@@ -127,6 +128,7 @@ class ContinuousMonitorService:
         interval = self.CADENCE_SECONDS.get(cadence, 604800)
         previous_score = monitor.get("last_score")
         threshold = int(monitor.get("alert_threshold_score", 80))
+        drift_summary: Optional[Dict[str, Any]] = None
 
         alert_record: Optional[Dict[str, Any]] = None
         if audit_res.get("status") in {"TARGET_UNREACHABLE", "BLOCKED_SSRF_RISK", "BLOCKED_UNVERIFIED_DOMAIN"}:
@@ -149,18 +151,38 @@ class ContinuousMonitorService:
         else:
             current_score = int(audit_res.get("security_score", 85))
             score_delta = (current_score - int(previous_score)) if previous_score is not None else 0
+            curr_findings = list(audit_res.get("findings") or [])
+            drift_summary = AutonomousStage3Engine.compute_monitor_drift(
+                monitor.get("last_findings_snapshot"),
+                curr_findings,
+            )
             monitor["last_score"] = current_score
             monitor["last_audit_id"] = audit_res.get("audit_id")
             monitor["last_status"] = "HEALTHY" if current_score >= threshold else "BELOW_TARGET"
             monitor["last_run_at"] = now
             monitor["next_run_at"] = now + interval
+            monitor["last_drift_summary"] = drift_summary
+            monitor["last_findings_snapshot"] = [
+                {
+                    "cwe": str(f.get("cwe") or ""),
+                    "title": (f.get("business_summary") or {}).get("plain_title") or f.get("title") or "Check",
+                    "severity": str(f.get("severity") or "MEDIUM"),
+                }
+                for f in curr_findings
+                if f.get("cwe")
+            ]
 
-            if (previous_score is not None and score_delta < 0) or current_score < threshold:
+            new_items = drift_summary.get("newly_introduced") or []
+            if (previous_score is not None and score_delta < 0) or current_score < threshold or len(new_items) > 0:
                 sev = "HIGH" if current_score < 55 or score_delta <= -15 else "MEDIUM"
                 reason = (
                     f"score dropped by {abs(score_delta)} pts ({previous_score}/100 -> {current_score}/100)"
                     if previous_score is not None and score_delta < 0
-                    else f"score ({current_score}/100) is below your target ({threshold}/100)"
+                    else (
+                        f"detected {len(new_items)} new security drift gap(s): {', '.join(i['title'] for i in new_items[:2])}"
+                        if len(new_items) > 0 and current_score >= threshold
+                        else f"score ({current_score}/100) is below your target ({threshold}/100)"
+                    )
                 )
                 alert_record = persistence_store.save_monitor_alert({
                     "alert_id": f"alt_{uuid.uuid4().hex[:10]}",
@@ -171,6 +193,7 @@ class ContinuousMonitorService:
                     "current_score": current_score,
                     "score_delta": score_delta,
                     "severity": sev,
+                    "drift": drift_summary,
                     "message": f"Security alert for {monitor['target_domain']}: {reason} ({audit_res.get('findings_count', 0)} items flagged).",
                     "acknowledged": False,
                     "created_at": now,
@@ -184,7 +207,7 @@ class ContinuousMonitorService:
                 body=alert_record["message"],
             )
 
-        return {"monitor": monitor, "alert": alert_record, "audit": audit_res}
+        return {"monitor": monitor, "alert": alert_record, "audit": audit_res, "drift": drift_summary}
 
     def list_org_monitoring(self, owner_org_id: str) -> Dict[str, Any]:
         monitors = persistence_store.list_monitors(owner_org_id=owner_org_id, limit=50)

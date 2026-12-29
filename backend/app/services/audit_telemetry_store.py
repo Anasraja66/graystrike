@@ -95,11 +95,22 @@ class AuditTelemetryStore:
             "timestamp": time.time(),
             "owner_org_id": owner_org_id or "public",
             "scan_mode": audit_payload.get("scan_mode", "UNKNOWN"),
+            "target_url": audit_payload.get("target_url"),
             "target_domain": audit_payload.get("target_domain"),
             "security_score": audit_payload.get("security_score"),
             "risk_band": audit_payload.get("risk_band"),
             "status": audit_payload.get("status"),
             "findings_count": audit_payload.get("findings_count", 0),
+            "baseline_findings": [
+                {
+                    "cwe": str(f.get("cwe") or ""),
+                    "title": (f.get("business_summary") or {}).get("plain_title") or f.get("title") or "Security check",
+                    "severity": str(f.get("severity") or "MEDIUM"),
+                    "location": str(f.get("location") or ""),
+                }
+                for f in audit_payload.get("findings", [])
+                if f.get("cwe")
+            ],
             "findings_summary": [
                 {
                     "cwe": str(f.get("cwe") or ""),
@@ -186,6 +197,18 @@ class AuditTelemetryStore:
             limit=limit,
             owner_org_id=owner_org_id,
             include_public=include_public,
+        )
+
+    def get_audit(
+        self,
+        audit_id: str,
+        owner_org_id: Optional[str] = None,
+        allow_public: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        return persistence_store.get_audit_by_id(
+            audit_id=audit_id,
+            owner_org_id=owner_org_id,
+            allow_public=allow_public,
         )
 
     def update_human_decision(

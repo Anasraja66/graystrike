@@ -11,6 +11,7 @@ from ai_engine.orchestrator.state import ScanState
 from ai_engine.agents.crawler_agent import CrawlerAgent
 from ai_engine.agents.base_agent import AgentRegistry
 from backend.app.services.context_aware_orchestrator import ContextAwareOrchestrator
+from backend.app.services.autonomous_stage3_engine import AutonomousStage3Engine
 from backend.app.services.scope_service import ScopeEnforcer
 from backend.app.services.tech_stack_detector import TechStackDetector
 
@@ -182,15 +183,32 @@ async def run_security_agents(state: ScanState) -> Dict[str, Any]:
     }
 
 
-# Node 5: Risk Classification & Finalization
+# Node 5: Risk Classification & Stage 3 Autonomous Validation
 async def risk_classification(state: ScanState) -> Dict[str, Any]:
-    """Calculate aggregate metrics and complete scan."""
+    """Validate candidate findings with Stage 3 proof rules and complete scan."""
     if state.get("status") == "failed":
         return state
 
+    candidates = state.get("verified_findings") or state.get("candidate_findings") or []
+    stage3_val = AutonomousStage3Engine.validate_findings(
+        candidates,
+        http_telemetry=state.get("crawl_result") or {},
+        scan_mode="LANGGRAPH_EASM_ORCHESTRATION",
+    )
+
     return {
+        "verified_findings": stage3_val["validated_findings"],
+        "autonomous_validation": {
+            "stage": stage3_val["stage"],
+            "total_evaluated": stage3_val["total_evaluated"],
+            "confirmed_count": stage3_val["confirmed_count"],
+            "probable_count": stage3_val["probable_count"],
+            "low_confidence_count": stage3_val["low_confidence_count"],
+            "average_confidence": stage3_val["average_confidence"],
+            "plain_summary": stage3_val["plain_summary"],
+        },
         "status": "completed",
-        "current_stage": "completed"
+        "current_stage": "completed",
     }
 
 

@@ -21,6 +21,7 @@ from backend.app.services.cloud_waf_shield_service import cloud_waf_shield_servi
 from backend.app.services.dependency_vuln_scanner import dependency_vuln_scanner
 from backend.app.services.domain_verification import domain_verification_service
 from backend.app.services.continuous_monitor_service import continuous_monitor_service
+from backend.app.services.autonomous_stage3_engine import AutonomousStage3Engine
 from backend.app.services.email_notifier import send_security_notification
 from backend.app.services.persistence_store import persistence_store
 from backend.app.services.ssrf_guard import SSRFBlockedError
@@ -93,6 +94,11 @@ async def require_authenticated_reviewer(
 class AuditDecisionRequest(BaseModel):
     decision: str = Field(..., description="approve or rollback")
     reviewer: Optional[str] = Field(None, description="Display note (overridden by verified JWT identity)")
+
+
+class VerifyRemediationRequest(BaseModel):
+    scan_mode: Optional[Literal["live", "public", "demo"]] = None
+    target_url: Optional[str] = Field(None, description="Optional override URL for the target domain")
 
 
 class TeamRemediationRequest(BaseModel):
@@ -395,6 +401,81 @@ async def record_audit_decision(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
     return updated
+
+
+@router.post("/{audit_id}/verify-remediation")
+async def verify_remediation_live(
+    audit_id: str,
+    http_req: Request,
+    payload: Optional[VerifyRemediationRequest] = None,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+) -> Dict[str, Any]:
+    """
+    Stage 3 Autonomous Remediation Verifier:
+    Re-tests a prior audit's target URL live, proves which findings are fixed vs. still open,
+    and automatically resolves matching open 24/7 monitor alerts when clean.
+    """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"verify:{actor['org_id']}:{client_ip}")
+    except RateLimitExceededError as rl_err:
+        raise HTTPException(status_code=429, detail=str(rl_err))
+
+    allow_public = actor["role"] in ORG_ADMIN_ROLES
+    try:
+        previous_audit = audit_telemetry_store.get_audit(
+            audit_id=audit_id,
+            owner_org_id=actor["org_id"],
+            allow_public=allow_public,
+        )
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
+
+    if not previous_audit:
+        raise HTTPException(status_code=404, detail=f"Audit record '{audit_id}' not found")
+
+    target_domain = str(previous_audit.get("target_domain") or "").strip()
+    target_url = str((payload.target_url if payload else None) or previous_audit.get("target_url") or f"https://{target_domain}").strip()
+    prev_mode = str(previous_audit.get("scan_mode") or "")
+    effective_mode: Literal["live", "public", "demo"] = (
+        payload.scan_mode
+        if payload and payload.scan_mode
+        else ("live" if prev_mode == "LIVE_HTTP_EASM_INSPECTION" else ("demo" if prev_mode == "SANDBOX_DEMO_SIMULATION" else "public"))
+    )
+
+    current_audit = audit_service.run_url_security_audit(
+        AuditRequest(
+            target_url=target_url,
+            client_name="Stage 3 Remediation Verifier",
+            environment="ci_cd_sandbox",
+            user_role=actor["role"],
+            auto_remediate=True,
+            scan_mode=effective_mode,
+        ),
+        owner_org_id=actor["org_id"],
+        owner_user_id=actor["user_id"],
+    )
+    if current_audit.get("status") == "BLOCKED_UNVERIFIED_DOMAIN":
+        raise HTTPException(status_code=403, detail=current_audit)
+    if current_audit.get("status") in {"BLOCKED_SSRF_RISK", "TARGET_UNREACHABLE"}:
+        raise HTTPException(status_code=400, detail=current_audit)
+
+    report = AutonomousStage3Engine.verify_remediation_outcome(
+        previous_audit=previous_audit,
+        current_audit=current_audit,
+    )
+    resolved_alerts = 0
+    if report["verdict"] == "ALL_ISSUES_VERIFIED_FIXED" and target_domain:
+        resolved_alerts = persistence_store.ack_domain_alerts(
+            owner_org_id=actor["org_id"],
+            target_domain=target_domain,
+        )
+
+    return {
+        **report,
+        "auto_alerts_resolved": resolved_alerts,
+        "new_audit": current_audit,
+    }
 
 
 @router.get("/team-requests")
