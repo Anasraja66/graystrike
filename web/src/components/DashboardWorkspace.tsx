@@ -1234,7 +1234,7 @@ export default function DashboardWorkspace() {
 
       {/* Left Navigation Sidebar (Collapsible Drawer on Mobile) */}
       <aside className={`gs-dash-sidebar${mobileMenuOpen ? " gs-sidebar-open" : ""}`} aria-label="Dashboard modules">
-        <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
           <Link className="gs-brand gs-desktop-brand" href="/">
             <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
               <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />

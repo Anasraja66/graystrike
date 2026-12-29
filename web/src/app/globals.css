@@ -1599,28 +1599,36 @@ a {
    ========================================================= */
 .gs-dash-shell {
   min-height: 100vh;
-  display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
+  padding-left: 264px;
   background: var(--bg-sand);
 }
 
 .gs-dash-sidebar {
   background: var(--teal-dark);
   color: #ffffff;
-  padding: 24px 18px;
+  padding: 18px 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 24px;
-  position: sticky;
+  gap: 14px;
+  position: fixed;
   top: 0;
-  height: 100vh;
+  left: 0;
+  bottom: 0;
+  width: 264px;
+  z-index: 40;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gs-dash-sidebar::-webkit-scrollbar {
+  display: none;
 }
 
 .gs-dash-org {
-  padding: 14px;
-  border-radius: 14px;
+  padding: 11px 12px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
@@ -1657,7 +1665,7 @@ a {
 .gs-dash-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .gs-dash-tab {
@@ -1665,12 +1673,12 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 14px;
+  padding: 9px 12px;
   border-radius: 10px;
   border: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.84);
-  font-size: 14.5px;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 13.5px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1963,10 +1971,15 @@ a {
   .gs-mobile-tab-strip {
     display: flex;
   }
+  .gs-dash-shell {
+    padding-left: 0;
+  }
   .gs-dash-sidebar {
     display: none;
     position: static;
+    width: 100%;
     height: auto;
+    bottom: auto;
     padding: 16px;
     gap: 14px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.14);
