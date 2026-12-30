@@ -8,12 +8,17 @@ Routes:
   GET  /api/v1/sast/rules            — List all 17+ SAST detection rules
 """
 import os
+import re
 import asyncio
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
+from backend.app.services.audit_telemetry_store import RateLimitExceededError, audit_rate_limiter
+
 router = APIRouter(tags=["sast"])
+_GH_IDENT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_GH_BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]{1,120}$")
 
 
 # =============================================================
@@ -51,7 +56,7 @@ class SASTLocalAnalyzeRequest(BaseModel):
 # =============================================================
 
 @router.post("/analyze")
-async def analyze_github_repo(request: SASTAnalyzeRequest):
+async def analyze_github_repo(request: SASTAnalyzeRequest, http_req: Request):
     """
     Trigger a full SAST scan on a GitHub repository.
     
@@ -61,18 +66,32 @@ async def analyze_github_repo(request: SASTAnalyzeRequest):
     3. Correlate findings with optional DAST scan results
     4. Return unified Code-to-Runtime security posture report
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"sast_repo:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    clean_owner = request.owner.strip()
+    clean_repo = request.repo.strip()
+    clean_branch = request.branch.strip() if request.branch else None
+    if not _GH_IDENT_RE.match(clean_owner) or not _GH_IDENT_RE.match(clean_repo):
+        raise HTTPException(status_code=400, detail="Invalid repository owner or name.")
+    if clean_branch and not _GH_BRANCH_RE.match(clean_branch):
+        raise HTTPException(status_code=400, detail="Invalid branch name.")
+
     from backend.app.services.sast.sast_orchestrator import SASTOrchestrator
 
     # Strip whitespace from token
     token = request.github_token.strip() if request.github_token else None
 
     result = await SASTOrchestrator.analyze_repository(
-        owner=request.owner,
-        repo=request.repo,
+        owner=clean_owner,
+        repo=clean_repo,
         github_token=token,
         deployed_url=request.deployed_url,
         dast_findings=request.dast_findings or [],
-        branch=request.branch
+        branch=clean_branch
     )
 
     if "error" in result:
@@ -82,13 +101,22 @@ async def analyze_github_repo(request: SASTAnalyzeRequest):
 
 
 @router.post("/analyze-local")
-async def analyze_local_code(request: SASTLocalAnalyzeRequest):
+async def analyze_local_code(request: SASTLocalAnalyzeRequest, http_req: Request):
     """
     Analyze inline source code (no GitHub API required).
     Useful for testing SAST rules without a real repository.
     
     Send a dict of filename → source code and receive SAST findings.
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"sast_local:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    if len(request.files) > 40 or sum(len(v) for v in request.files.values()) > 250_000:
+        raise HTTPException(status_code=413, detail="Payload exceeds safe limits (max 40 files / 250KB).")
+
     from backend.app.services.sast.sast_orchestrator import SASTOrchestrator
 
     result = await SASTOrchestrator.analyze_local_files(

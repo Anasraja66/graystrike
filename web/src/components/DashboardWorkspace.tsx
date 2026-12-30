@@ -951,7 +951,10 @@ export default function DashboardWorkspace() {
     try {
       const res = await fetch(`${API_BASE}/api/v1/remediation/cegis-repair`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ source_code: codeInput, file_path: "app.js" }),
       });
       const data = await res.json().catch(() => ({ detail: "Code check request failed" }));
@@ -971,7 +974,10 @@ export default function DashboardWorkspace() {
     try {
       const res = await fetch(`${API_BASE}/api/v1/sast/analyze`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           owner: ghOwner.trim(),
           repo: ghRepo.trim(),
@@ -993,7 +999,10 @@ export default function DashboardWorkspace() {
     try {
       const res = await fetch(`${API_BASE}/api/v1/github/simulate-pr-check`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           repository: `${ghOwner}/${ghRepo}`,
           pr_number: 42,
@@ -1017,7 +1026,10 @@ export default function DashboardWorkspace() {
       const cweId = String((prResult as { cwe_id?: string })?.cwe_id || "CWE-89");
       const res = await fetch(`${API_BASE}/api/v1/github/create-remediation-pr`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           repository: `${ghOwner.trim()}/${ghRepo.trim()}`,
           base_branch: ghBranch.trim() || "main",
@@ -1039,7 +1051,10 @@ export default function DashboardWorkspace() {
     const branch = String((prResult as { remediation_branch?: string })?.remediation_branch || "graystrike/auto-fix-pr-42");
     const res = await fetch(`${API_BASE}/api/v1/github/approve-pr`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({
         pr_number: 42,
         remediation_branch: branch,

@@ -3,14 +3,19 @@ GitHub App & Webhook Integration API.
 Receives Pull Request webhooks, triggers the Live Swarm Debate & Z3 SMT verification,
 and posts automated PR comments and status check runs.
 """
-from fastapi import APIRouter, Header, Request, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, Header, Request, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional
 import json
+import os
+import re
 
 from app.services.github_remediation_bot import github_remediation_bot
+from backend.app.api.v1.audit import require_authenticated_actor, require_authenticated_reviewer
+from backend.app.services.audit_telemetry_store import RateLimitExceededError, audit_rate_limiter
 
 router = APIRouter()
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 
 
 class SimulatePRCheckRequest(BaseModel):
@@ -54,8 +59,12 @@ async def github_webhook_receiver(
     """
     body_bytes = await request.body()
 
-    # Verify signature if secret is active and signature is present
-    if x_hub_signature_256 and not github_remediation_bot.verify_webhook_signature(body_bytes, x_hub_signature_256):
+    # Verify signature strictly (fail-closed when webhook secret is configured or in production)
+    webhook_secret = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
+    if webhook_secret or os.getenv("ENVIRONMENT", "").strip().lower() == "production":
+        if not x_hub_signature_256 or not github_remediation_bot.verify_webhook_signature(body_bytes, x_hub_signature_256):
+            raise HTTPException(status_code=401, detail="Invalid or missing GitHub webhook HMAC-SHA256 signature.")
+    elif x_hub_signature_256 and not github_remediation_bot.verify_webhook_signature(body_bytes, x_hub_signature_256):
         raise HTTPException(status_code=401, detail="Invalid GitHub webhook HMAC-SHA256 signature.")
 
     try:
@@ -74,11 +83,17 @@ async def github_webhook_receiver(
 
 
 @router.post("/simulate-pr-check")
-async def simulate_pr_security_check(request: SimulatePRCheckRequest):
+async def simulate_pr_security_check(request: SimulatePRCheckRequest, http_req: Request):
     """
     Simulates a Pull Request check for testing and interactive dashboard demonstration.
     Returns complete GitHub Review Comment, Z3 SMT Proof, Unified Diff, and Check Run.
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"gh_sim:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
     result = github_remediation_bot.simulate_pr_security_check(
         pr_number=request.pr_number or 42,
         repo=request.repository or "enterprise-corp/secure-core",
@@ -90,10 +105,20 @@ async def simulate_pr_security_check(request: SimulatePRCheckRequest):
 
 
 @router.post("/approve-pr")
-async def record_pr_human_decision(request: HumanApprovalRequest):
+async def record_pr_human_decision(
+    request: HumanApprovalRequest,
+    http_req: Request,
+    actor: Dict[str, str] = Depends(require_authenticated_reviewer),
+):
     """
     Records mandatory human approval, rejection, or rollback for an automated remediation branch.
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"gh_approve:{actor['org_id']}:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
     if request.decision.strip().lower() not in {"approve", "reject", "rollback"}:
         raise HTTPException(status_code=400, detail="Decision must be 'approve', 'reject', or 'rollback'")
     guard = github_remediation_bot.enforce_branch_safety(request.remediation_branch)
@@ -103,15 +128,28 @@ async def record_pr_human_decision(request: HumanApprovalRequest):
         pr_number=request.pr_number,
         branch=request.remediation_branch,
         decision=request.decision,
-        reviewer=request.reviewer,
+        reviewer=actor["email"],
     )
 
 
 @router.post("/create-remediation-pr")
-async def create_isolated_remediation_pr(request: CreateRemediationPRRequest):
+async def create_isolated_remediation_pr(
+    request: CreateRemediationPRRequest,
+    http_req: Request,
+    actor: Dict[str, str] = Depends(require_authenticated_actor),
+):
     """Creates an isolated auto-fix branch and opens a Pull Request via GitHub REST API."""
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"gh_pr:{actor['org_id']}:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    clean_repo = request.repository.strip()
+    if not _REPO_SLUG_RE.match(clean_repo):
+        raise HTTPException(status_code=400, detail="Invalid repository format. Expected owner/repo.")
     return github_remediation_bot.push_isolated_remediation_pr(
-        repo=request.repository,
+        repo=clean_repo,
         base_branch=request.base_branch,
         file_path=request.file_path,
         repaired_code=request.repaired_code,

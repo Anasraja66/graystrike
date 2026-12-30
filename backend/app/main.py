@@ -52,13 +52,21 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DEBUG else None,
 )
 
-# CORS Middleware
+# Strict Host & CORS Middleware
+import os as _os
+_allowed_hosts_raw = _os.getenv(
+    "ALLOWED_HOSTS",
+    "graystrike.co.uk,www.graystrike.co.uk,localhost,127.0.0.1,api,testserver",
+)
+_allowed_hosts = [h.strip() for h in _allowed_hosts_raw.split(",") if h.strip()]
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Requested-With", "X-GrayStrike-Guard-Key"],
 )
 
 
@@ -69,6 +77,14 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    if settings.ENVIRONMENT == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+    for leak_hdr in ("x-powered-by", "server"):
+        if leak_hdr in response.headers:
+            del response.headers[leak_hdr]
     if request.url.path.startswith(("/api/v1/auth", "/api/v1/admin")):
         response.headers["Cache-Control"] = "no-store"
     return response

@@ -188,8 +188,13 @@ async def run_url_audit(
 
 
 @router.post("/verify-domain/challenge")
-async def create_domain_challenge(request: DomainVerifyRequest) -> Dict[str, Any]:
+async def create_domain_challenge(request: DomainVerifyRequest, http_req: Request) -> Dict[str, Any]:
     """Issues a DNS TXT and HTTP well-known verification token before permitting live scanning."""
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"verify_dom:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return domain_verification_service.issue_challenge(request.target_url)
     except (SSRFBlockedError, ValueError) as err:
@@ -197,8 +202,13 @@ async def create_domain_challenge(request: DomainVerifyRequest) -> Dict[str, Any
 
 
 @router.post("/verify-domain/confirm")
-async def confirm_domain_verification(request: DomainVerifyRequest) -> Dict[str, Any]:
+async def confirm_domain_verification(request: DomainVerifyRequest, http_req: Request) -> Dict[str, Any]:
     """Checks DNS TXT (_graystrike-verify.<domain>) or /.well-known/graystrike-verification.txt (SSRF-guarded)."""
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"verify_confirm:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return domain_verification_service.confirm_verification(request.target_url)
     except (SSRFBlockedError, ValueError) as err:
@@ -206,12 +216,17 @@ async def confirm_domain_verification(request: DomainVerifyRequest) -> Dict[str,
 
 
 @router.post("/enable-cloud-shield")
-async def enable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
+async def enable_cloud_shield(request: CloudShieldRequest, http_req: Request) -> Dict[str, Any]:
     """
     1-Click No-Code Cloud WAF Virtual Patching for non-technical business owners.
     Generates ready-to-deploy Cloudflare WAF or Nginx edge mitigation rules, and pushes live
     to Cloudflare Ruleset API when scoped zone credentials are configured.
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"shield:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return cloud_waf_shield_service.activate_shield(
             target_url_or_domain=request.target_url,
@@ -225,8 +240,13 @@ async def enable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
 
 
 @router.post("/disable-cloud-shield")
-async def disable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
+async def disable_cloud_shield(request: CloudShieldRequest, http_req: Request) -> Dict[str, Any]:
     """Deactivates and rolls back a tracked Cloud WAF Shield configuration."""
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"shield:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return cloud_waf_shield_service.deactivate_shield(
             request.target_url,
@@ -238,8 +258,13 @@ async def disable_cloud_shield(request: CloudShieldRequest) -> Dict[str, Any]:
 
 
 @router.post("/scan-dependencies")
-async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
+async def scan_dependencies(request: DependencyScanRequest, http_req: Request) -> Dict[str, Any]:
     """Scans submitted package.json, requirements.txt, composer.json, and/or go.mod manifests."""
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"deps:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     if not any([
         request.package_json_content,
         request.requirements_txt_content,
@@ -264,11 +289,16 @@ async def scan_dependencies(request: DependencyScanRequest) -> Dict[str, Any]:
 
 
 @router.post("/cyber-essentials-pack")
-async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest) -> Response:
+async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest, http_req: Request) -> Response:
     """
     Generates a downloadable plain-English UK Cyber Essentials Evidence Pack in PDF or JSON format
     without overclaiming formal accreditation.
     """
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"pdf_pack:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     domain_clean = request.target_domain.strip()
     if not domain_clean:
         raise HTTPException(status_code=400, detail="target_domain cannot be empty")

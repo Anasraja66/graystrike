@@ -2,15 +2,22 @@
 FastAPI Router for GrayStrike Multi-Agent Swarm
 Exposes the autonomous 5-stage collaborative audit lifecycle to developers and CI/CD pipelines.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
+import os
 
+try:
+    from app.core.config import settings
+except ImportError:  # pragma: no cover
+    from backend.app.core.config import settings
+from backend.app.services.audit_telemetry_store import RateLimitExceededError, audit_rate_limiter
 from backend.app.services.multi_agent.swarm_orchestrator import (
     GrayStrikeSwarmOrchestrator,
     SwarmAuditReport
 )
 from backend.app.core.safety_guard import EnterpriseSafetyGuard, ScopeValidationError
+from backend.app.services.ssrf_guard import SSRFGuard, SSRFBlockedError
 
 router = APIRouter()
 
@@ -48,7 +55,7 @@ export async function GET(req: Request) {
 
 
 @router.post("/audit", response_model=Dict[str, Any])
-async def run_swarm_audit(req: SwarmAuditRequest):
+async def run_swarm_audit(req: SwarmAuditRequest, http_req: Request):
     """
     Executes an autonomous 5-stage collaborative security audit using the GrayStrike Swarm:
     1. GrayProbe (Fast Binary Filter)
@@ -57,16 +64,27 @@ async def run_swarm_audit(req: SwarmAuditRequest):
     4. GrayRedTeam (Safe Active DAST Verification & Counselor Refutation)
     5. GraySynthesize (Minimal-Diff Git Patch & Companion Test)
     """
-    source_code = req.source_code or DEFAULT_VULN_SNIPPET
+    client_ip = http_req.client.host if http_req.client else "unknown"
+    try:
+        audit_rate_limiter.check_and_consume(f"swarm:{client_ip}")
+    except RateLimitExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
 
-    # Enforce Enterprise Safety Guard if live endpoint provided
+    source_code = req.source_code or DEFAULT_VULN_SNIPPET
+    env_name = (os.getenv("ENVIRONMENT") or settings.ENVIRONMENT or "development").strip().lower()
+    is_prod = env_name == "production"
+    effective_loopback = False if is_prod else req.allow_loopback
+
+    # Enforce strict SSRF & Enterprise Safety Guard if live endpoint provided
     if req.live_endpoint_url:
         try:
+            if is_prod:
+                SSRFGuard.validate_url(req.live_endpoint_url, resolve_dns=False)
             EnterpriseSafetyGuard.validate_target_scope(
                 target_url=req.live_endpoint_url,
-                allow_loopback_for_testing=req.allow_loopback
+                allow_loopback_for_testing=effective_loopback
             )
-        except ScopeValidationError as e:
+        except (ScopeValidationError, SSRFBlockedError, ValueError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     orchestrator = GrayStrikeSwarmOrchestrator(repo_path=".")
@@ -74,7 +92,7 @@ async def run_swarm_audit(req: SwarmAuditRequest):
         source_code=source_code,
         file_path=req.file_path,
         live_endpoint_url=req.live_endpoint_url,
-        allow_loopback=req.allow_loopback
+        allow_loopback=effective_loopback
     )
 
     return report.to_dict()
