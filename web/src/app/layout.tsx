@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { IBM_Plex_Mono, Manrope } from "next/font/google";
 import "./globals.css";
 import SupportChatbotWidget from "@/components/SupportChatbotWidget";
@@ -21,9 +22,12 @@ export const metadata: Metadata = {
     "Check your website security score in 30 seconds, block threats in 1 click, and download Cyber Essentials evidence packs without technical complexity.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Reading x-nonce activates Next.js per-request cryptographic nonce stamping on hydration scripts
+  const reqHeaders = await headers();
+  const nonce = reqHeaders.get("x-nonce") || undefined;
   return (
-    <html lang="en" className={`${manrope.variable} ${ibmMono.variable}`}>
+    <html lang="en" className={`${manrope.variable} ${ibmMono.variable}`} data-csp-nonce={nonce ? "active" : undefined}>
       <body>
         {children}
         <SupportChatbotWidget />

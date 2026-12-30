@@ -615,8 +615,14 @@ class RealURLScanner:
                 "recommended_fix": "app.disable('x-powered-by');",
             })
 
-        # 7. Missing or Weak Content-Security-Policy (CWE-693)
-        if not csp or "'unsafe-eval'" in csp.lower() or "'unsafe-inline'" in csp.lower():
+        # 7. Missing or Weak Content-Security-Policy in script-src / default-src (CWE-693)
+        csp_directives: Dict[str, str] = {}
+        for part in csp.split(";"):
+            tokens = part.strip().split(None, 1)
+            if tokens:
+                csp_directives[tokens[0].lower()] = tokens[1].lower() if len(tokens) > 1 else ""
+        script_policy = csp_directives.get("script-src") or csp_directives.get("default-src") or ""
+        if not csp or "'unsafe-eval'" in script_policy or "'unsafe-inline'" in script_policy:
             csp_issue = "Missing Content-Security-Policy (CSP) Header" if not csp else "Weak Content-Security-Policy Allowing unsafe-inline / unsafe-eval"
             findings.append({
                 "cwe": "CWE-693",
