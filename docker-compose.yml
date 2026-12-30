@@ -2,6 +2,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: graystrike_postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-aptuser}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aptpassword}
@@ -19,6 +20,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: graystrike_redis
+    restart: unless-stopped
     expose:
       - "6379"
     healthcheck:
@@ -32,6 +34,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: graystrike_api
+    restart: unless-stopped
     ports:
       - "${GRAYSTRIKE_API_BIND_IP:-127.0.0.1}:${GRAYSTRIKE_API_PORT:-8000}:8000"
     environment:
@@ -70,6 +73,7 @@ services:
       args:
         API_INTERNAL_URL: http://api:8000
     container_name: graystrike_web
+    restart: unless-stopped
     ports:
       - "${GRAYSTRIKE_WEB_BIND_IP:-127.0.0.1}:${GRAYSTRIKE_WEB_PORT:-3000}:3000"
     environment:
