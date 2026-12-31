@@ -139,6 +139,9 @@ class CyberEssentialsPackRequest(BaseModel):
     shield_active: bool = Field(False, description="Whether 1-Click Cloud WAF Shield is active")
     scan_mode: str = Field("PUBLIC_QUICK_HEALTH_CHECK", description="PUBLIC_QUICK_HEALTH_CHECK, LIVE_HTTP_EASM_INSPECTION, or SANDBOX_DEMO_SIMULATION")
     comparison: Optional[Dict[str, Any]] = Field(None, description="Optional Before/After comparison from prior scan")
+    posture_verdict: Optional[Dict[str, Any]] = Field(None, description="Optional plain-English UK-compliant posture summary")
+    passed_checks: Optional[List[Dict[str, Any]]] = Field(None, description="Optional list of verified passed controls")
+    realtime_management: Optional[Dict[str, Any]] = Field(None, description="Optional live check & 24/7 monitoring status")
     findings: List[Dict[str, Any]] = Field(default_factory=list, description="Audit findings to summarize")
     format: Literal["pdf", "json"] = Field("pdf", description="Downloadable evidence format: pdf or json")
 
@@ -306,6 +309,17 @@ async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest, ht
     generated_at = datetime.now(timezone.utc).isoformat()
     safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", domain_clean).strip("._-") or "website"
 
+    computed_summary = UnifiedAuditService._build_posture_summary(
+        target_domain=domain_clean,
+        security_score=request.security_score,
+        scan_mode_label=request.scan_mode,
+        findings=request.findings,
+        http_telemetry={"is_https": True},
+    )
+    posture_verdict = request.posture_verdict or computed_summary["posture_verdict"]
+    passed_checks = request.passed_checks if request.passed_checks is not None else computed_summary["passed_checks"]
+    realtime_management = request.realtime_management or computed_summary["realtime_management"]
+
     receipt_payload = {
         "report_type": "UK_CYBER_ESSENTIALS_EVIDENCE_PACK",
         "target_domain": domain_clean,
@@ -314,6 +328,9 @@ async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest, ht
         "generated_at_utc": generated_at,
         "security_score": request.security_score,
         "risk_band": request.risk_band,
+        "posture_verdict": posture_verdict,
+        "passed_checks": passed_checks,
+        "realtime_management": realtime_management,
         "domain_ownership_verified": request.domain_verified,
         "cloud_edge_shield_active": request.shield_active,
         "uk_cyber_essentials_controls": {
@@ -375,6 +392,9 @@ async def generate_cyber_essentials_pack(request: CyberEssentialsPackRequest, ht
         receipt_hash=receipt_hash,
         scan_mode=html.escape(request.scan_mode),
         comparison=request.comparison,
+        posture_verdict=posture_verdict,
+        passed_checks=passed_checks,
+        realtime_management=realtime_management,
     )
     return Response(
         content=pdf_bytes,

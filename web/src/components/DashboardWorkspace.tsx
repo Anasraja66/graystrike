@@ -141,6 +141,24 @@ type AuditResult = {
   findings_count: number;
   security_score?: number;
   risk_band?: string;
+  posture_verdict?: {
+    headline?: string;
+    summary?: string;
+    uk_scope_notice?: string;
+  } | null;
+  passed_checks?: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    status: string;
+  }>;
+  realtime_management?: {
+    continuous_monitoring_active?: boolean;
+    monitor_cadence?: string | null;
+    status_label?: string;
+    checked_live_now?: string[];
+    last_checked_utc?: string;
+  } | null;
   comparison?: AuditComparison;
   http_telemetry?: {
     tls_telemetry?: {
@@ -878,6 +896,9 @@ export default function DashboardWorkspace() {
           shield_active: Boolean(shieldResult),
           scan_mode: auditResult.scan_mode || "PUBLIC_QUICK_HEALTH_CHECK",
           comparison: auditResult.comparison || null,
+          posture_verdict: auditResult.posture_verdict || null,
+          passed_checks: auditResult.passed_checks || null,
+          realtime_management: auditResult.realtime_management || null,
           findings: auditResult.findings || [],
           format,
         }),
@@ -1823,6 +1844,84 @@ export default function DashboardWorkspace() {
                 </div>
 
                 {/* Priority Choke-Point Fix & Deep App Crawl Summary */}
+                {(auditResult.posture_verdict || (auditResult.passed_checks && auditResult.passed_checks.length > 0) || auditResult.realtime_management) && (
+                  <div
+                    className="gs-finding-item"
+                    style={{
+                      background: (auditResult.security_score ?? 85) >= 55 ? "#ecfdf5" : "#fffbeb",
+                      borderColor: (auditResult.security_score ?? 85) >= 55 ? "#34d399" : "#f59e0b",
+                    }}
+                  >
+                    <div className="gs-finding-head">
+                      <h3>{auditResult.posture_verdict?.headline || `Observed Security Posture (${auditResult.security_score ?? 85}/100)`}</h3>
+                      {auditResult.realtime_management?.status_label && (
+                        <span
+                          className={`gs-pill ${
+                            auditResult.realtime_management.continuous_monitoring_active ||
+                            monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
+                              ? "gs-pill-green"
+                              : "gs-pill-amber"
+                          }`}
+                        >
+                          {monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
+                            ? `24/7 Monitoring Active`
+                            : auditResult.realtime_management.status_label}
+                        </span>
+                      )}
+                    </div>
+                    {auditResult.posture_verdict?.summary && (
+                      <p style={{ marginTop: "6px" }}>{auditResult.posture_verdict.summary}</p>
+                    )}
+
+                    {auditResult.passed_checks && auditResult.passed_checks.length > 0 && (
+                      <div style={{ marginTop: "10px" }}>
+                        <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#065f46", marginBottom: "6px" }}>
+                          What Passed Live Checks ({auditResult.passed_checks.length} Verified Controls):
+                        </div>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          {auditResult.passed_checks.map((chk) => (
+                            <span className="gs-pill gs-pill-green" key={chk.id} title={chk.detail}>
+                              ✓ {chk.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {auditResult.realtime_management?.checked_live_now && auditResult.realtime_management.checked_live_now.length > 0 && (
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginTop: "10px", fontSize: "12px", color: "#334155" }}>
+                        <strong>Checked Live Now:</strong>
+                        {auditResult.realtime_management.checked_live_now.map((item) => (
+                          <span className="gs-pill" key={item} style={{ background: "#ffffff", border: "1px solid #cbd5e1", color: "#0f172a" }}>
+                            {item}
+                          </span>
+                        ))}
+                        {!auditResult.realtime_management.continuous_monitoring_active &&
+                          !monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase()) &&
+                          auditResult.scan_mode !== "SANDBOX_DEMO_SIMULATION" && (
+                            <button
+                              type="button"
+                              className="gs-btn gs-btn-primary gs-btn-sm"
+                              disabled={monLoading}
+                              onClick={() => {
+                                void handleCreateMonitor(auditResult.target_url);
+                                setActiveTab("intel");
+                              }}
+                            >
+                              Enable 24/7 Real-Time Protection
+                            </button>
+                          )}
+                      </div>
+                    )}
+
+                    {auditResult.posture_verdict?.uk_scope_notice && (
+                      <p style={{ marginTop: "8px", fontSize: "11.5px", color: "#475569", fontStyle: "italic" }}>
+                        {auditResult.posture_verdict.uk_scope_notice}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {verifyReport && (
                   <div
                     className="gs-finding-item"

@@ -140,3 +140,67 @@ def test_scanner_checks_apex_spf_dmarc_for_www_and_consolidates_cookies(monkeypa
     assert len(auth_cookie_findings) == 1
     assert auth_cookie_findings[0]["severity"] == "MEDIUM"
 
+
+def test_posture_verdict_passed_checks_and_pdf_evidence_pack():
+    from backend.app.services.unified_audit_service import UnifiedAuditService
+
+    summary = UnifiedAuditService._build_posture_summary(
+        target_domain="propertyfinder.ae",
+        security_score=70,
+        scan_mode_label="PUBLIC_QUICK_HEALTH_CHECK",
+        findings=[
+            {"cwe": "CWE-319", "title": "Missing HSTS", "severity": "MEDIUM"},
+            {"cwe": "CWE-1021", "title": "Missing XFO", "severity": "MEDIUM"},
+            {"cwe": "CWE-693", "title": "Missing CSP", "severity": "MEDIUM"},
+        ],
+        http_telemetry={
+            "is_https": True,
+            "tls_telemetry": {"tls_version": "TLSv1.3", "ssl_expires_in_days": 120},
+        },
+        owner_org_id="public",
+    )
+    verdict = summary["posture_verdict"]
+    assert "70/100" in verdict["headline"]
+    assert "hacking" not in verdict["headline"].lower()
+    assert "not an absolute guarantee" in verdict["uk_scope_notice"].lower()
+
+    passed_ids = {c["id"] for c in summary["passed_checks"]}
+    assert {"https_tls", "email_spoofing", "cors_isolation", "mime_sniffing"}.issubset(passed_ids)
+    assert "hsts_enforced" not in passed_ids
+
+    rt = summary["realtime_management"]
+    assert "HTTPS / TLS Certificate" in rt["checked_live_now"]
+
+    pack_json = client.post(
+        "/api/v1/audit/cyber-essentials-pack",
+        json={
+            "target_domain": "propertyfinder.ae",
+            "security_score": 70,
+            "risk_band": "SOME_RISKS_FOUND",
+            "findings": [{"cwe": "CWE-319", "title": "Missing HSTS", "severity": "MEDIUM"}],
+            "format": "json",
+        },
+    )
+    assert pack_json.status_code == 200
+    body = pack_json.json()
+    assert "70/100" in body["posture_verdict"]["headline"]
+    assert len(body["passed_checks"]) >= 3
+    assert len(body["realtime_management"]["checked_live_now"]) >= 4
+
+    pack_pdf = client.post(
+        "/api/v1/audit/cyber-essentials-pack",
+        json={
+            "target_domain": "propertyfinder.ae",
+            "security_score": 70,
+            "risk_band": "SOME_RISKS_FOUND",
+            "posture_verdict": verdict,
+            "passed_checks": summary["passed_checks"],
+            "realtime_management": rt,
+            "findings": [{"cwe": "CWE-319", "title": "Missing HSTS", "severity": "MEDIUM"}],
+            "format": "pdf",
+        },
+    )
+    assert pack_pdf.status_code == 200
+    assert pack_pdf.content.startswith(b"%PDF")
+
+

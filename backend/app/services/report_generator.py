@@ -392,6 +392,9 @@ class ReportGenerator:
         receipt_hash: str = "",
         scan_mode: str = "PUBLIC_QUICK_HEALTH_CHECK",
         comparison: Optional[Dict[str, Any]] = None,
+        posture_verdict: Optional[Dict[str, Any]] = None,
+        passed_checks: Optional[List[Dict[str, Any]]] = None,
+        realtime_management: Optional[Dict[str, Any]] = None,
     ) -> bytes:
         """Generates a plain-English UK Cyber Essentials Technical Evidence Pack PDF."""
         buffer = BytesIO()
@@ -495,6 +498,15 @@ class ReportGenerator:
             sign = "+" if delta > 0 else ""
             delta_text = f"{comparison.get('previous_score')}/100 -> {security_score}/100 ({sign}{delta} Improved)"
             summary_rows.append([Paragraph("<b>Before vs After Progress</b>", body_style), Paragraph(html.escape(delta_text), body_style)])
+        if realtime_management:
+            rt_status = html.escape(str(realtime_management.get("status_label") or "Live Check Complete"))
+            summary_rows.append([Paragraph("<b>Real-Time Monitoring</b>", body_style), Paragraph(rt_status, body_style)])
+            live_list = realtime_management.get("checked_live_now") or []
+            if live_list:
+                summary_rows.append([
+                    Paragraph("<b>Live Checks Executed</b>", body_style),
+                    Paragraph(html.escape(", ".join(str(x) for x in live_list[:8])), body_style),
+                ])
 
         summary_table = Table(summary_rows, colWidths=[165, 365])
         summary_table.setStyle(
@@ -505,7 +517,31 @@ class ReportGenerator:
             ])
         )
         elements.append(summary_table)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 10))
+
+        if posture_verdict and posture_verdict.get("headline"):
+            verdict_box = Table(
+                [[
+                    Paragraph(
+                        f"<b>Observed Security Posture:</b> {html.escape(str(posture_verdict.get('headline')))}<br/>"
+                        f"{html.escape(str(posture_verdict.get('summary') or ''))}<br/>"
+                        f"<font size='8' color='#475569'><i>{html.escape(str(posture_verdict.get('uk_scope_notice') or ''))}</i></font>",
+                        body_style,
+                    )
+                ]],
+                colWidths=[530],
+            )
+            verdict_box.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ecfdf5") if security_score >= 55 else colors.HexColor("#fffbeb")),
+                    ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#10b981") if security_score >= 55 else colors.HexColor("#f59e0b")),
+                    ("PADDING", (0, 0), (-1, -1), 8),
+                ])
+            )
+            elements.append(verdict_box)
+            elements.append(Spacer(1, 12))
+        else:
+            elements.append(Spacer(1, 4))
 
         elements.append(Paragraph("1. UK Cyber Essentials Core Control Readiness", h2_style))
         has_high_or_crit = any(str(f.get("severity", "")).upper() in {"CRITICAL", "HIGH"} for f in findings)
@@ -543,6 +579,28 @@ class ReportGenerator:
         )
         elements.append(ce_table)
         elements.append(Spacer(1, 12))
+
+        if passed_checks:
+            elements.append(Paragraph("1b. What Passed — Verified Controls Active", h2_style))
+            p_rows = [["Verified Control", "Status", "Observed Evidence"]]
+            for chk in passed_checks[:10]:
+                p_rows.append([
+                    Paragraph(html.escape(str(chk.get("label") or "Control")), body_style),
+                    Paragraph("<b>PASSED</b>", body_style),
+                    Paragraph(html.escape(str(chk.get("detail") or "Active")), body_style),
+                ])
+            p_table = Table(p_rows, colWidths=[175, 75, 280])
+            p_table.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#065f46")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#f0fdf4")),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#bbf7d0")),
+                    ("PADDING", (0, 0), (-1, -1), 5),
+                ])
+            )
+            elements.append(p_table)
+            elements.append(Spacer(1, 12))
 
         elements.append(Paragraph("2. Plain-English Risks & Recommended Protections", h2_style))
         if not findings and not (comparison and comparison.get("resolved_issues")):

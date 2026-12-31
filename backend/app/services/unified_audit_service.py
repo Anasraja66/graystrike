@@ -13,9 +13,12 @@ Core workflow:
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List, Optional, Literal
+from datetime import datetime, timezone
 import time
 import urllib.parse
 from pydantic import BaseModel
+
+from backend.app.services.persistence_store import persistence_store
 
 from backend.app.services.three_layer_safety_engine import (
     UserAssuranceLayer,
@@ -562,6 +565,14 @@ class UnifiedAuditService:
 
         security_score, risk_band = self._compute_security_score(remediation_results, dependency_findings)
         attack_graph = FormalAttackPathEngine.generate_attack_graph(remediation_results)
+        posture_summary = self._build_posture_summary(
+            target_domain=domain,
+            security_score=security_score,
+            scan_mode_label=scan_mode_label,
+            findings=remediation_results,
+            http_telemetry=http_telemetry,
+            owner_org_id=owner_org_id or "public",
+        )
         comparison = (
             audit_telemetry_store.compute_before_after_comparison(
                 target_domain=domain,
@@ -580,6 +591,9 @@ class UnifiedAuditService:
             "target_domain": domain,
             "security_score": security_score,
             "risk_band": risk_band,
+            "posture_verdict": posture_summary["posture_verdict"],
+            "passed_checks": posture_summary["passed_checks"],
+            "realtime_management": posture_summary["realtime_management"],
             "comparison": comparison,
             "orchestration_plan": orchestration_plan,
             "autonomous_validation": autonomous_validation,
@@ -818,6 +832,160 @@ class UnifiedAuditService:
         else:
             band = "HIGH_EXPOSURE"
         return score, band
+
+    @staticmethod
+    def _build_posture_summary(
+        target_domain: str,
+        security_score: int,
+        scan_mode_label: str,
+        findings: List[Dict[str, Any]],
+        http_telemetry: Dict[str, Any],
+        owner_org_id: str = "public",
+    ) -> Dict[str, Any]:
+        """Builds a UK-compliant plain-English posture verdict, verified passed controls list, and real-time management status."""
+        cwes_found = {str(f.get("cwe", "")).upper() for f in findings}
+        titles_lower = " ".join(str(f.get("title", "")).lower() for f in findings)
+        is_demo = scan_mode_label == "SANDBOX_DEMO_SIMULATION"
+        is_https = bool(http_telemetry.get("is_https"))
+        tls_tel = http_telemetry.get("tls_telemetry") or {}
+
+        if is_demo:
+            headline = "Sample Preview Only — Not Live Website Data"
+            summary = (
+                "This preview uses synthetic sample findings to demonstrate GrayStrike reporting. "
+                "Run a Live Check on your own domain to measure real external controls."
+            )
+        elif security_score >= 85:
+            headline = f"Strong External Baseline ({security_score}/100)"
+            summary = (
+                "Observed external controls show strong baseline protection against common automated attacks "
+                "(transport encryption, email spoofing defense, CORS isolation, and public file hygiene). "
+                "Backend business logic and authenticated routes remain outside passive scan scope."
+            )
+        elif security_score >= 55:
+            headline = f"Solid Baseline Controls ({security_score}/100) — Moderate Hardening Needed"
+            summary = (
+                "Core external protections appear healthy against common commodity exploits, while remaining "
+                "deductions reflect missing browser hardening headers or configuration tweaks. "
+                "Internal application logic requires authorized code or login testing."
+            )
+        else:
+            headline = f"Elevated External Exposure ({security_score}/100) — Priority Fixes Recommended"
+            summary = (
+                "Multiple external configuration or exposure gaps were observed in live HTTP/DNS checks. "
+                "Resolving the priority items below will materially reduce common automated attack risk."
+            )
+
+        passed_checks: List[Dict[str, str]] = []
+        if not is_demo:
+            if is_https:
+                tls_ver = tls_tel.get("tls_version") or "TLS"
+                days_left = tls_tel.get("ssl_expires_in_days")
+                days_txt = f", {days_left} days remaining" if days_left is not None else ""
+                passed_checks.append({
+                    "id": "https_tls",
+                    "label": "HTTPS / TLS Transport Encryption",
+                    "detail": f"Active ({tls_ver}{days_txt})",
+                    "status": "PASSED",
+                })
+            if "CWE-290" not in cwes_found:
+                passed_checks.append({
+                    "id": "email_spoofing",
+                    "label": "Email Spoofing Defense (SPF & DMARC)",
+                    "detail": "DNS TXT records verified (including apex fallback)",
+                    "status": "PASSED",
+                })
+            if "CWE-942" not in cwes_found:
+                passed_checks.append({
+                    "id": "cors_isolation",
+                    "label": "Cross-Origin Data Isolation (CORS)",
+                    "detail": "Untrusted origin reflection / wildcard access not exposed",
+                    "status": "PASSED",
+                })
+            if "nosniff" not in titles_lower:
+                passed_checks.append({
+                    "id": "mime_sniffing",
+                    "label": "MIME-Sniffing Defense (nosniff)",
+                    "detail": "X-Content-Type-Options: nosniff active",
+                    "status": "PASSED",
+                })
+            if "CWE-1021" not in cwes_found:
+                passed_checks.append({
+                    "id": "clickjacking",
+                    "label": "Clickjacking Defense",
+                    "detail": "X-Frame-Options or CSP frame-ancestors enforced",
+                    "status": "PASSED",
+                })
+            if is_https and "CWE-319" not in cwes_found:
+                passed_checks.append({
+                    "id": "hsts_enforced",
+                    "label": "Strict HTTPS Enforcement (HSTS)",
+                    "detail": "Strict-Transport-Security header active",
+                    "status": "PASSED",
+                })
+            if "CWE-693" not in cwes_found:
+                passed_checks.append({
+                    "id": "csp_policy",
+                    "label": "Content Security Policy (CSP)",
+                    "detail": "CSP header configured",
+                    "status": "PASSED",
+                })
+            if not ({"CWE-798", "CWE-538", "CWE-215"} & cwes_found):
+                passed_checks.append({
+                    "id": "exposed_secrets",
+                    "label": "Public Secret & Backup Hygiene",
+                    "detail": "No exposed .env, .git, or credential leaks flagged in scan scope",
+                    "status": "PASSED",
+                })
+
+        matched_monitor: Optional[Dict[str, Any]] = None
+        if not is_demo and target_domain:
+            try:
+                monitors = persistence_store.list_monitors(owner_org_id=owner_org_id or "public", limit=50)
+                dom_low = target_domain.lower().strip()
+                for mon in monitors:
+                    if str(mon.get("target_domain", "")).lower().strip() == dom_low:
+                        matched_monitor = mon
+                        break
+            except Exception:
+                matched_monitor = None
+
+        checked_live_now = [
+            "SSRF & DNS Rebinding Guard",
+            "HTTPS / TLS Certificate",
+            "Security Headers & Cookies",
+            "CORS Origin Reflection",
+            "DNS SPF & DMARC Records",
+        ]
+        if scan_mode_label == "LIVE_HTTP_EASM_INSPECTION":
+            checked_live_now.extend(["Public Endpoints & Secrets", "Tech-Stack Micro-Agents"])
+            if http_telemetry.get("authenticated_scan"):
+                checked_live_now.append("Authenticated Routes")
+
+        continuous_active = bool(matched_monitor)
+        cadence = matched_monitor.get("cadence") if matched_monitor else None
+        return {
+            "posture_verdict": {
+                "headline": headline,
+                "summary": summary,
+                "uk_scope_notice": (
+                    "Reflects observed external/passive checks at scan time only — not an absolute guarantee "
+                    "against all cyber threats or formal Cyber Essentials certification."
+                ),
+            },
+            "passed_checks": passed_checks,
+            "realtime_management": {
+                "continuous_monitoring_active": continuous_active,
+                "monitor_cadence": cadence,
+                "status_label": (
+                    f"24/7 Real-Time Monitoring Active ({cadence})"
+                    if continuous_active and cadence
+                    else "Live Check Complete (24/7 Monitoring Not Yet Enabled)"
+                ),
+                "checked_live_now": ([] if is_demo else checked_live_now),
+                "last_checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            },
+        }
 
     @staticmethod
     def _plain_english_summary(

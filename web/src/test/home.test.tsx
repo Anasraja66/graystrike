@@ -332,6 +332,20 @@ describe("GrayStrike Next.js App", () => {
             findings_count: 1,
             security_score: 70,
             risk_band: "SOME_RISKS_FOUND",
+            posture_verdict: {
+              headline: "Solid Baseline Controls (70/100) — Moderate Hardening Needed",
+              summary: "Core external protections appear healthy against common commodity exploits.",
+              uk_scope_notice: "Reflects observed external/passive checks at scan time only — not an absolute guarantee.",
+            },
+            passed_checks: [
+              { id: "https_tls", label: "HTTPS / TLS Transport Encryption", detail: "Active (TLSv1.3)", status: "PASSED" },
+              { id: "email_spoofing", label: "Email Spoofing Defense (SPF & DMARC)", detail: "Active", status: "PASSED" },
+            ],
+            realtime_management: {
+              continuous_monitoring_active: false,
+              status_label: "Live Check Complete (24/7 Monitoring Not Yet Enabled)",
+              checked_live_now: ["HTTPS / TLS Certificate", "DNS SPF & DMARC Records"],
+            },
             autonomous_validation: {
               stage: "STAGE_3_AUTONOMOUS_VALIDATION",
               confirmed_count: 1,
@@ -404,6 +418,9 @@ describe("GrayStrike Next.js App", () => {
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: /Autonomous Validation & Confidence/i })).toBeInTheDocument(),
     );
+    expect(screen.getByText(/Solid Baseline Controls \(70\/100\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/HTTPS \/ TLS Transport Encryption/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enable 24\/7 Real-Time Protection/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Verify Fix Live/i }));
     await waitFor(() =>
