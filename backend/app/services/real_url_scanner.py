@@ -51,32 +51,55 @@ class RealURLScanner:
         return clean
 
     @staticmethod
+    def _email_domain_candidates(domain: str) -> List[str]:
+        parts = [p for p in domain.lower().strip(".").split(".") if p]
+        candidates: List[str] = [domain.lower().strip(".")]
+        if len(parts) >= 3:
+            if parts[0] == "www":
+                candidates.append(".".join(parts[1:]))
+            # Handle multi-part TLDs like .co.uk, .com.au vs standard apex
+            if len(parts) >= 3 and parts[-2] in {"co", "com", "org", "net", "gov", "ac"} and len(parts[-1]) == 2:
+                apex = ".".join(parts[-3:])
+            else:
+                apex = ".".join(parts[-2:])
+            if apex not in candidates:
+                candidates.append(apex)
+        return candidates
+
+    @staticmethod
     def _check_email_spoofing_posture(domain: str) -> Optional[Dict[str, Any]]:
-        """Passively inspects public SPF and DMARC DNS TXT records for email impersonation risk."""
+        """Passively inspects SPF and DMARC DNS TXT records (checking subdomain & apex domain)."""
         if not domain or "." not in domain:
             return None
         has_spf = False
         has_dmarc = False
+        candidates = RealURLScanner._email_domain_candidates(domain)
         try:
             resolver = dns.resolver.Resolver()
             resolver.timeout = 3.0
             resolver.lifetime = 3.0
-            try:
-                for rdata in resolver.resolve(domain, "TXT"):
-                    txt = str(rdata).lower()
-                    if "v=spf1" in txt:
-                        has_spf = True
-                        break
-            except Exception:
-                pass
-            try:
-                for rdata in resolver.resolve(f"_dmarc.{domain}", "TXT"):
-                    txt = str(rdata).lower()
-                    if "v=dmarc1" in txt:
-                        has_dmarc = True
-                        break
-            except Exception:
-                pass
+            for cand in candidates:
+                if has_spf:
+                    break
+                try:
+                    for rdata in resolver.resolve(cand, "TXT"):
+                        txt = str(rdata).lower()
+                        if "v=spf1" in txt:
+                            has_spf = True
+                            break
+                except Exception:
+                    pass
+            for cand in candidates:
+                if has_dmarc:
+                    break
+                try:
+                    for rdata in resolver.resolve(f"_dmarc.{cand}", "TXT"):
+                        txt = str(rdata).lower()
+                        if "v=dmarc1" in txt:
+                            has_dmarc = True
+                            break
+                except Exception:
+                    pass
         except Exception:
             return None
 
@@ -560,37 +583,62 @@ class RealURLScanner:
                 "recommended_fix": "res.setHeader('X-Content-Type-Options', 'nosniff');",
             })
 
-        # 5. Insecure Cookie Flags (CWE-614 / CWE-1004)
+        # 5. Insecure Cookie Flags (CWE-614 / CWE-1004) — consolidated cleanly without noisy duplicates
+        session_keywords = ("sess", "sid", "token", "auth", "jwt", "csrf", "xsrf", "login", "account")
+        weak_session_cookies: List[str] = []
+        weak_general_cookies: List[str] = []
+        all_missing_flags: List[str] = []
+
         for cookie_raw in raw_set_cookies:
             cookie_name = cookie_raw.split("=", 1)[0].strip()
+            name_low = cookie_name.lower()
             lower_cookie = cookie_raw.lower()
+            is_session_like = any(k in name_low for k in session_keywords)
+
             missing_flags = []
             if is_https and "secure" not in lower_cookie:
                 missing_flags.append("Secure")
-            if "httponly" not in lower_cookie:
+            if is_session_like and "httponly" not in lower_cookie:
                 missing_flags.append("HttpOnly")
             if "samesite" not in lower_cookie:
                 missing_flags.append("SameSite")
 
             if missing_flags:
-                findings.append({
-                    "cwe": "CWE-614",
-                    "title": f"Cookie '{cookie_name}' Missing Security Attributes ({', '.join(missing_flags)})",
-                    "severity": "MEDIUM",
-                    "cvss": 5.0,
-                    "location": current_url,
-                    "confidence": "HIGH",
-                    "reproduction_steps": [
-                        f"Send GET request to {current_url}",
-                        f"Inspect Set-Cookie header for '{cookie_name}'",
-                    ],
-                    "evidence": {
-                        "request": f"GET {current_url} HTTP/1.1",
-                        "response_status": status_code,
-                        "observed_header": f"Set-Cookie: {cookie_name}=<REDACTED>; missing={missing_flags}",
-                    },
-                    "recommended_fix": f"res.cookie('{cookie_name}', value, {{ httpOnly: true, secure: true, sameSite: 'lax' }});",
-                })
+                entry = f"{cookie_name} (missing: {', '.join(missing_flags)})"
+                if is_session_like:
+                    weak_session_cookies.append(entry)
+                else:
+                    weak_general_cookies.append(entry)
+                for fl in missing_flags:
+                    if fl not in all_missing_flags:
+                        all_missing_flags.append(fl)
+
+        if weak_session_cookies or weak_general_cookies:
+            has_session_gap = len(weak_session_cookies) > 0
+            combined = weak_session_cookies + weak_general_cookies
+            sample_name = (weak_session_cookies or weak_general_cookies)[0].split(" (", 1)[0]
+            findings.append({
+                "cwe": "CWE-614",
+                "title": (
+                    f"Session Cookie Protection Incomplete ({len(combined)} cookie{'s' if len(combined) > 1 else ''})"
+                    if has_session_gap
+                    else f"Non-Auth Cookies Missing Secure/SameSite Flags ({len(combined)} cookies)"
+                ),
+                "severity": "MEDIUM" if has_session_gap else "LOW",
+                "cvss": 5.0 if has_session_gap else 3.1,
+                "location": current_url,
+                "confidence": "HIGH",
+                "reproduction_steps": [
+                    f"Send GET request to {current_url}",
+                    f"Inspect Set-Cookie headers: {'; '.join(combined[:5])}",
+                ],
+                "evidence": {
+                    "request": f"GET {current_url} HTTP/1.1",
+                    "response_status": status_code,
+                    "observed_header": f"Cookies flagged: {'; '.join(combined[:6])}",
+                },
+                "recommended_fix": f"res.cookie('{sample_name}', value, {{ httpOnly: true, secure: true, sameSite: 'lax' }});",
+            })
 
         # 6. Technology Stack / Version Banner Disclosure (CWE-200)
         server_hdr = resp_headers.get("server")
