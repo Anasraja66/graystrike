@@ -20,6 +20,9 @@ export const metadata: Metadata = {
   title: "GrayStrike — Simple Website Security for Business Owners",
   description:
     "Check your website security score in 30 seconds, block threats in 1 click, and download Cyber Essentials evidence packs without technical complexity.",
+  verification: {
+    google: "c4EAEqwmmTFsmw7qzNxKnJDu-KkHzYcTn3nY8SQPX_8",
+  },
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
