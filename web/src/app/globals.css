@@ -1703,10 +1703,10 @@ a {
 
 .gs-dash-main {
   min-width: 0;
-  padding: 32px clamp(20px, 3.5vw, 44px) 60px;
+  padding: 28px clamp(20px, 3.2vw, 40px) 112px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .gs-dash-topbar {
@@ -1740,16 +1740,18 @@ a {
 
 .gs-kpi-card {
   padding: 18px 20px;
-  border-radius: 16px;
+  border-radius: 14px;
   background: #ffffff;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .gs-kpi-card span {
   display: block;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-muted);
+  letter-spacing: 0.01em;
+  color: #64748b;
 }
 
 .gs-kpi-card strong {
@@ -1757,31 +1759,34 @@ a {
   margin-top: 6px;
   font-size: 24px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   color: var(--teal-deep);
 }
 
 .gs-dash-panel {
   padding: 24px;
-  border-radius: 18px;
+  border-radius: 16px;
   background: #ffffff;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .gs-dash-panel h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 800;
+  letter-spacing: -0.01em;
   color: var(--teal-deep);
 }
 
 .gs-access-hub {
   padding: 18px 20px;
-  border-radius: 16px;
-  background: var(--bg-sand);
-  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   display: grid;
   gap: 14px;
 }
@@ -1956,7 +1961,8 @@ a {
   .gs-auth-shell,
   .gs-dash-shell,
   .gs-access-cards,
-  .gs-grid-split {
+  .gs-grid-split,
+  .gs-bento-2 {
     grid-template-columns: 1fr;
   }
   .gs-nav-links,
@@ -2553,5 +2559,272 @@ body {
 
   .gs-chatbot-launcher-copy span {
     font-size: 11.5px;
+  }
+}
+
+/* =========================================================
+   EXECUTIVE BENTO DASHBOARD CARDS (Linear / Stripe / Pennylane Craft)
+   ========================================================= */
+.gs-pro-hero {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 20px 22px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gs-pro-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.gs-pro-score-cluster {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.gs-pro-score-ring {
+  width: 72px;
+  height: 72px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.gs-pro-score-ring small {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.gs-pro-verdict-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+}
+
+.gs-pro-verdict-desc {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.gs-pro-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+
+.gs-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-pro-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.gs-scope-footnote {
+  font-size: 11.5px;
+  color: #64748b;
+  margin: 0;
+}
+
+.gs-bento-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.gs-pro-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gs-pro-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.gs-pro-card-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: #0f172a;
+}
+
+.gs-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gs-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #1e293b;
+}
+
+.gs-check-icon {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #15803d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.gs-priority-callout {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-left: 3px solid #f59e0b;
+}
+
+.gs-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.gs-stat-cell {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.gs-stat-cell span {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.gs-stat-cell strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.gs-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+}
+
+.gs-plan-subcard {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.gs-plan-subcard:hover {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+.gs-finding-pro {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left-width: 3px;
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gs-finding-sev-red {
+  border-left-color: #ef4444;
+}
+
+.gs-finding-sev-amber {
+  border-left-color: #f59e0b;
+}
+
+.gs-finding-sev-green {
+  border-left-color: #10b981;
+}
+
+@media (max-width: 680px) {
+  .gs-checklist-grid,
+  .gs-stat-strip {
+    grid-template-columns: 1fr;
+  }
+  .gs-pro-score-cluster {
+    flex-direction: column;
   }
 }

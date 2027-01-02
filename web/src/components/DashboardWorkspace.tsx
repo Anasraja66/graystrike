@@ -1538,111 +1538,113 @@ export default function DashboardWorkspace() {
 
             {scanStatusMsg && <p className="gs-feedback gs-feedback-ok">{scanStatusMsg}</p>}
 
-            {/* Dual-Track Access & Fix Guide (Non-Tech + Developer) */}
-            <div className="gs-access-hub">
-              <div className="gs-access-head">
-                <div>
-                  <strong style={{ display: "block", fontSize: "15.5px", color: "var(--teal-deep)" }}>
-                    Easy Access &amp; Fix Hub — Everything Fixes Right From Here
-                  </strong>
-                  <span style={{ fontSize: "13px", color: "var(--ink-secondary)" }}>
-                    Pick your style below: no coding or main passwords needed for Business Owners; direct GitHub PRs for Developers.
-                  </span>
-                </div>
-                <div className="gs-access-switch" role="tablist" aria-label="Choose fix workflow">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={userTrack === "business"}
-                    className={`gs-access-tab${userTrack === "business" ? " gs-access-tab-active" : ""}`}
-                    onClick={() => setUserTrack("business")}
-                  >
-                    Business Owner (No Code)
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={userTrack === "developer"}
-                    className={`gs-access-tab${userTrack === "developer" ? " gs-access-tab-active" : ""}`}
-                    onClick={() => setUserTrack("developer")}
-                  >
-                    Developer (GitHub &amp; Server)
-                  </button>
-                </div>
-              </div>
-
-              {userTrack === "business" ? (
-                <div className="gs-access-cards">
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-green">Step 1 · No Access Needed</span>
-                      <h3 style={{ marginTop: "8px" }}>Instant Website Check</h3>
-                      <p>Enter your website above and click Check Website to see every security gap in plain English.</p>
-                    </div>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
-                      Run Quick Check
-                    </button>
+            {/* Dual-Track Access & Fix Guide — Clean full view before scan, sleek bar after scan */}
+            {!auditResult && (
+              <div className="gs-access-hub">
+                <div className="gs-access-head">
+                  <div>
+                    <strong style={{ display: "block", fontSize: "15.5px", color: "var(--teal-deep)" }}>
+                      Easy Access &amp; Fix Hub — Everything Fixes Right From Here
+                    </strong>
+                    <span style={{ fontSize: "13px", color: "var(--ink-secondary)" }}>
+                      Pick your style below: no coding or main passwords needed for Business Owners; direct GitHub PRs for Developers.
+                    </span>
                   </div>
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-green">Step 2 · 1-Click Protection</span>
-                      <h3 style={{ marginTop: "8px" }}>Protect Without Editing Code</h3>
-                      <p>Use Cloudflare token (or ready hosting rules) to block attacks safely from the edge.</p>
-                    </div>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
-                      Open 1-Click Shield
-                    </button>
-                  </div>
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-amber">Step 3 · Temporary Invite Only</span>
-                      <h3 style={{ marginTop: "8px" }}>Let GrayStrike Team Fix It</h3>
-                      <p>Never share your main password—invite security@graystrike.co.uk as a temporary Hostinger or Cloudflare collaborator.</p>
-                    </div>
+                  <div className="gs-access-switch" role="tablist" aria-label="Choose fix workflow">
                     <button
                       type="button"
-                      className="gs-btn gs-btn-primary gs-btn-sm"
-                      onClick={() => openContactChatbot()}
+                      role="tab"
+                      aria-selected={userTrack === "business"}
+                      className={`gs-access-tab${userTrack === "business" ? " gs-access-tab-active" : ""}`}
+                      onClick={() => setUserTrack("business")}
                     >
-                      Contact Team at GrayStrike
+                      Business Owner (No Code)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={userTrack === "developer"}
+                      className={`gs-access-tab${userTrack === "developer" ? " gs-access-tab-active" : ""}`}
+                      onClick={() => setUserTrack("developer")}
+                    >
+                      Developer (GitHub &amp; Server)
                     </button>
                   </div>
                 </div>
-              ) : (
-                <div className="gs-access-cards">
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-green">Repo Access · Scoped Token</span>
-                      <h3 style={{ marginTop: "8px" }}>GitHub Auto-Fix Pull Request</h3>
-                      <p>Connect owner/repo with a scoped GitHub token—GrayStrike opens fixes on an isolated branch, never main.</p>
+
+                {userTrack === "business" ? (
+                  <div className="gs-access-cards">
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-green">Step 1 · No Access Needed</span>
+                        <h3 style={{ marginTop: "8px" }}>Instant Website Check</h3>
+                        <p>Enter your website above and click Check Website to see every security gap in plain English.</p>
+                      </div>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" disabled={scanLoading} onClick={() => runScan("public")}>
+                        Run Quick Check
+                      </button>
                     </div>
-                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => setActiveTab("github")}>
-                      Open GitHub Auto-Fix
-                    </button>
-                  </div>
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-green">Instant Patch &amp; Diff</span>
-                      <h3 style={{ marginTop: "8px" }}>Fix Code Snippets Safely</h3>
-                      <p>Paste database queries or server routes to synthesize and check a clean patch before deploying.</p>
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-green">Step 2 · 1-Click Protection</span>
+                        <h3 style={{ marginTop: "8px" }}>Protect Without Editing Code</h3>
+                        <p>Use Cloudflare token (or ready hosting rules) to block attacks safely from the edge.</p>
+                      </div>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
+                        Open 1-Click Shield
+                      </button>
                     </div>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("cegis")}>
-                      Open Code Safety Check
-                    </button>
-                  </div>
-                  <div className="gs-access-card">
-                    <div>
-                      <span className="gs-pill gs-pill-green">Nginx / Express / DNS</span>
-                      <h3 style={{ marginTop: "8px" }}>Copy Production Snippets</h3>
-                      <p>Every scan finding includes exact headers and DNS TXT fixes you can copy and deploy in 60 seconds.</p>
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-amber">Step 3 · Temporary Invite Only</span>
+                        <h3 style={{ marginTop: "8px" }}>Let GrayStrike Team Fix It</h3>
+                        <p>Never share your main password—invite security@graystrike.co.uk as a temporary Hostinger or Cloudflare collaborator.</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-primary gs-btn-sm"
+                        onClick={() => openContactChatbot()}
+                      >
+                        Contact Team at GrayStrike
+                      </button>
                     </div>
-                    <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
-                      View Server Rules
-                    </button>
                   </div>
-                </div>
-              )}
-            </div>
+                ) : (
+                  <div className="gs-access-cards">
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-green">Repo Access · Scoped Token</span>
+                        <h3 style={{ marginTop: "8px" }}>GitHub Auto-Fix Pull Request</h3>
+                        <p>Connect owner/repo with a scoped GitHub token—GrayStrike opens fixes on an isolated branch, never main.</p>
+                      </div>
+                      <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => setActiveTab("github")}>
+                        Open GitHub Auto-Fix
+                      </button>
+                    </div>
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-green">Instant Patch &amp; Diff</span>
+                        <h3 style={{ marginTop: "8px" }}>Fix Code Snippets Safely</h3>
+                        <p>Paste database queries or server routes to synthesize and check a clean patch before deploying.</p>
+                      </div>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("cegis")}>
+                        Open Code Safety Check
+                      </button>
+                    </div>
+                    <div className="gs-access-card">
+                      <div>
+                        <span className="gs-pill gs-pill-green">Nginx / Express / DNS</span>
+                        <h3 style={{ marginTop: "8px" }}>Copy Production Snippets</h3>
+                        <p>Every scan finding includes exact headers and DNS TXT fixes you can copy and deploy in 60 seconds.</p>
+                      </div>
+                      <button type="button" className="gs-btn gs-btn-light-outline gs-btn-sm" onClick={() => setActiveTab("shield")}>
+                        View Server Rules
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {challenge && (
               <div style={{ display: "grid", gap: "10px" }}>
@@ -1751,193 +1753,151 @@ export default function DashboardWorkspace() {
                   </div>
                 )}
 
-                <div className="gs-score-box">
-                  <div className="gs-score-left">
-                    <div className={`gs-score-badge ${(auditResult.security_score ?? 85) >= 85 ? "gs-score-green" : (auditResult.security_score ?? 85) < 55 ? "gs-score-red" : "gs-score-amber"}`}>
-                      {auditResult.security_score ?? 85}
-                      <small>/ 100</small>
-                    </div>
-                    <div className="gs-score-meta">
-                      <strong>
-                        {auditResult.target_domain} ·{" "}
-                        {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
-                          ? "Sample Preview"
-                          : auditResult.scan_mode === "LIVE_HTTP_EASM_INSPECTION"
-                            ? "Full Site Check"
-                            : "Live Website Check"}
-                      </strong>
-                      <span>
-                        {auditResult.findings_count} items checked in {auditResult.audit_duration_seconds}s
-                        {auditResult.http_telemetry?.tls_telemetry?.tls_version
-                          ? ` · HTTPS Lock Valid (${auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "90+"} days left)`
-                          : ""}
-                        {auditResult.http_telemetry?.authenticated_scan
-                          ? ` · Login-Protected Pages Checked (${(auditResult.http_telemetry.protected_routes_checked || []).length || 1})`
-                          : ""}
-                        {auditResult.http_telemetry?.tech_stack?.display_name
-                          ? ` · Detected Stack: ${auditResult.http_telemetry.tech_stack.display_name}${auditResult.http_telemetry.tech_stack.edge_proxy && auditResult.http_telemetry.tech_stack.edge_proxy !== "none" ? ` (${auditResult.http_telemetry.tech_stack.edge_proxy})` : ""}`
-                          : ""}
-                      </span>
+                {/* Executive Score & Posture Hero Card */}
+                <div className="gs-pro-hero">
+                  <div className="gs-pro-hero-top">
+                    <div className="gs-pro-score-cluster">
+                      <div className={`gs-pro-score-ring ${(auditResult.security_score ?? 85) >= 85 ? "gs-score-green" : (auditResult.security_score ?? 85) < 55 ? "gs-score-red" : "gs-score-amber"}`}>
+                        {auditResult.security_score ?? 85}
+                        <small>/ 100</small>
+                      </div>
+                      <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+                          <span className="gs-meta-chip">
+                            {auditResult.target_domain} ·{" "}
+                            {auditResult.scan_mode === "SANDBOX_DEMO_SIMULATION"
+                              ? "Sample Preview"
+                              : auditResult.scan_mode === "LIVE_HTTP_EASM_INSPECTION"
+                                ? "Full Site Check"
+                                : "Live Website Check"}
+                          </span>
+                          {auditResult.realtime_management?.status_label && (
+                            <span
+                              className={`gs-pill ${
+                                auditResult.realtime_management.continuous_monitoring_active ||
+                                monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
+                                  ? "gs-pill-green"
+                                  : "gs-pill-amber"
+                              }`}
+                            >
+                              {monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
+                                ? "24/7 Monitoring Active"
+                                : auditResult.realtime_management.status_label}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="gs-pro-verdict-title" style={{ marginTop: "8px" }}>
+                          {auditResult.posture_verdict?.headline || `Observed Security Posture (${auditResult.security_score ?? 85}/100)`}
+                        </h3>
+                        {auditResult.posture_verdict?.summary && (
+                          <p className="gs-pro-verdict-desc">{auditResult.posture_verdict.summary}</p>
+                        )}
+                        <div className="gs-pro-meta-row">
+                          <span className="gs-meta-chip">{auditResult.findings_count} items flagged · {auditResult.audit_duration_seconds}s</span>
+                          {auditResult.http_telemetry?.tls_telemetry?.tls_version && (
+                            <span className="gs-meta-chip">
+                              {auditResult.http_telemetry.tls_telemetry.tls_version} · {auditResult.http_telemetry.tls_telemetry.ssl_expires_in_days ?? "90+"} days left
+                            </span>
+                          )}
+                          {auditResult.http_telemetry?.authenticated_scan && (
+                            <span className="gs-meta-chip">
+                              {(auditResult.http_telemetry.protected_routes_checked || []).length || 1} Auth Routes Checked
+                            </span>
+                          )}
+                          {auditResult.http_telemetry?.tech_stack?.display_name && (
+                            <span className="gs-meta-chip">
+                              Stack: {auditResult.http_telemetry.tech_stack.display_name}
+                              {auditResult.http_telemetry.tech_stack.edge_proxy && auditResult.http_telemetry.tech_stack.edge_proxy !== "none"
+                                ? ` (${auditResult.http_telemetry.tech_stack.edge_proxy})`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
-                    <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
-                      {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
-                    </button>
-                    <button
-                      type="button"
-                      className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      disabled={downloadLoading === "pdf"}
-                      onClick={() => void downloadPack("pdf")}
-                    >
-                      <Download size={14} aria-hidden="true" />{" "}
-                      {downloadLoading === "pdf" ? "Preparing PDF..." : "Download Safety PDF"}
-                    </button>
-                    {pdfPreviewUrl && (
-                      <a
-                        href={pdfPreviewUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download={`graystrike-cyber-essentials-${auditResult.target_domain}.pdf`}
-                        className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      >
-                        <ExternalLink size={14} aria-hidden="true" /> Open / Save PDF
-                      </a>
-                    )}
-                    {auditResult.audit_id && (
+
+                  <div className="gs-pro-toolbar">
+                    <div className="gs-action-row" style={{ flexWrap: "wrap" }}>
+                      <button type="button" className="gs-btn gs-btn-primary gs-btn-sm" onClick={() => activateCloudShield()}>
+                        {shieldResult ? "Protection On" : "Turn On 1-Click Shield"}
+                      </button>
                       <button
                         type="button"
                         className="gs-btn gs-btn-light-outline gs-btn-sm"
-                        disabled={verifyLoading}
-                        onClick={() => void verifyRemediationNow()}
+                        disabled={downloadLoading === "pdf"}
+                        onClick={() => void downloadPack("pdf")}
                       >
-                        {verifyLoading ? "Verifying Fixes..." : "Verify Fix Live"}
+                        <Download size={14} aria-hidden="true" />{" "}
+                        {downloadLoading === "pdf" ? "Preparing PDF..." : "Download Safety PDF"}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      disabled={monLoading}
-                      onClick={() => {
-                        void handleCreateMonitor(auditResult.target_url);
-                        setActiveTab("intel");
-                      }}
-                    >
-                      Monitor 24/7
-                    </button>
-                    <button
-                      type="button"
-                      className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      onClick={() => openTeamFixForm()}
-                    >
-                      Fix With GrayStrike Team
-                    </button>
-                    <button
-                      type="button"
-                      className="gs-btn gs-btn-light-outline gs-btn-sm"
-                      disabled={downloadLoading === "json"}
-                      onClick={() => void downloadPack("json")}
-                    >
-                      {downloadLoading === "json" ? "Exporting..." : "Export Data"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Priority Choke-Point Fix & Deep App Crawl Summary */}
-                {(auditResult.posture_verdict || (auditResult.passed_checks && auditResult.passed_checks.length > 0) || auditResult.realtime_management) && (
-                  <div
-                    className="gs-finding-item"
-                    style={{
-                      background: (auditResult.security_score ?? 85) >= 55 ? "#ecfdf5" : "#fffbeb",
-                      borderColor: (auditResult.security_score ?? 85) >= 55 ? "#34d399" : "#f59e0b",
-                    }}
-                  >
-                    <div className="gs-finding-head">
-                      <h3>{auditResult.posture_verdict?.headline || `Observed Security Posture (${auditResult.security_score ?? 85}/100)`}</h3>
-                      {auditResult.realtime_management?.status_label && (
-                        <span
-                          className={`gs-pill ${
-                            auditResult.realtime_management.continuous_monitoring_active ||
-                            monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
-                              ? "gs-pill-green"
-                              : "gs-pill-amber"
-                          }`}
+                      {pdfPreviewUrl && (
+                        <a
+                          href={pdfPreviewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={`graystrike-cyber-essentials-${auditResult.target_domain}.pdf`}
+                          className="gs-btn gs-btn-light-outline gs-btn-sm"
                         >
-                          {monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase())
-                            ? `24/7 Monitoring Active`
-                            : auditResult.realtime_management.status_label}
-                        </span>
+                          <ExternalLink size={14} aria-hidden="true" /> Open / Save PDF
+                        </a>
                       )}
+                      {auditResult.audit_id && (
+                        <button
+                          type="button"
+                          className="gs-btn gs-btn-light-outline gs-btn-sm"
+                          disabled={verifyLoading}
+                          onClick={() => void verifyRemediationNow()}
+                        >
+                          {verifyLoading ? "Verifying Fixes..." : "Verify Fix Live"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        disabled={monLoading}
+                        onClick={() => {
+                          void handleCreateMonitor(auditResult.target_url);
+                          setActiveTab("intel");
+                        }}
+                      >
+                        Monitor 24/7
+                      </button>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        onClick={() => openTeamFixForm()}
+                      >
+                        Fix With GrayStrike Team
+                      </button>
+                      <button
+                        type="button"
+                        className="gs-btn gs-btn-light-outline gs-btn-sm"
+                        disabled={downloadLoading === "json"}
+                        onClick={() => void downloadPack("json")}
+                      >
+                        {downloadLoading === "json" ? "Exporting..." : "Export Data"}
+                      </button>
                     </div>
-                    {auditResult.posture_verdict?.summary && (
-                      <p style={{ marginTop: "6px" }}>{auditResult.posture_verdict.summary}</p>
-                    )}
-
-                    {auditResult.passed_checks && auditResult.passed_checks.length > 0 && (
-                      <div style={{ marginTop: "10px" }}>
-                        <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#065f46", marginBottom: "6px" }}>
-                          What Passed Live Checks ({auditResult.passed_checks.length} Verified Controls):
-                        </div>
-                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                          {auditResult.passed_checks.map((chk) => (
-                            <span className="gs-pill gs-pill-green" key={chk.id} title={chk.detail}>
-                              ✓ {chk.label}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {auditResult.realtime_management?.checked_live_now && auditResult.realtime_management.checked_live_now.length > 0 && (
-                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginTop: "10px", fontSize: "12px", color: "#334155" }}>
-                        <strong>Checked Live Now:</strong>
-                        {auditResult.realtime_management.checked_live_now.map((item) => (
-                          <span className="gs-pill" key={item} style={{ background: "#ffffff", border: "1px solid #cbd5e1", color: "#0f172a" }}>
-                            {item}
-                          </span>
-                        ))}
-                        {!auditResult.realtime_management.continuous_monitoring_active &&
-                          !monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase()) &&
-                          auditResult.scan_mode !== "SANDBOX_DEMO_SIMULATION" && (
-                            <button
-                              type="button"
-                              className="gs-btn gs-btn-primary gs-btn-sm"
-                              disabled={monLoading}
-                              onClick={() => {
-                                void handleCreateMonitor(auditResult.target_url);
-                                setActiveTab("intel");
-                              }}
-                            >
-                              Enable 24/7 Real-Time Protection
-                            </button>
-                          )}
-                      </div>
-                    )}
-
-                    {auditResult.posture_verdict?.uk_scope_notice && (
-                      <p style={{ marginTop: "8px", fontSize: "11.5px", color: "#475569", fontStyle: "italic" }}>
-                        {auditResult.posture_verdict.uk_scope_notice}
-                      </p>
-                    )}
                   </div>
-                )}
+                  {auditResult.posture_verdict?.uk_scope_notice && (
+                    <p className="gs-scope-footnote">{auditResult.posture_verdict.uk_scope_notice}</p>
+                  )}
+                </div>
 
                 {verifyReport && (
                   <div
-                    className="gs-finding-item"
-                    style={{
-                      background: verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "#ecfdf5" : "#fffbeb",
-                      borderColor: verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "#34d399" : "#f59e0b",
-                    }}
+                    className={`gs-pro-card ${verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "gs-finding-sev-green" : "gs-finding-sev-amber"}`}
+                    style={{ borderLeftWidth: "3px" }}
                   >
-                    <div className="gs-finding-head">
+                    <div className="gs-pro-card-head">
                       <h3>Stage 3 Autonomous Fix Verification · {verifyReport.target_domain}</h3>
                       <span className={`gs-pill ${verifyReport.verdict === "ALL_ISSUES_VERIFIED_FIXED" ? "gs-pill-green" : "gs-pill-amber"}`}>
                         {verifyReport.score_before}/100 → {verifyReport.score_after}/100 ({verifyReport.score_delta >= 0 ? `+${verifyReport.score_delta}` : verifyReport.score_delta})
                       </span>
                     </div>
-                    <p style={{ marginTop: "4px" }}>{verifyReport.summary}</p>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                    <p style={{ margin: 0, fontSize: "13.5px", color: "#334155" }}>{verifyReport.summary}</p>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                       {verifyReport.verified_fixed.map((item) => (
                         <span className="gs-pill gs-pill-green" key={`fixed-${item.cwe}`}>
                           FIXED · {item.title}
@@ -1955,63 +1915,134 @@ export default function DashboardWorkspace() {
                       ))}
                     </div>
                     {Boolean(verifyReport.auto_alerts_resolved && verifyReport.auto_alerts_resolved > 0) && (
-                      <p style={{ marginTop: "6px", fontSize: "12.5px", color: "#065f46" }}>
+                      <p style={{ margin: 0, fontSize: "12.5px", color: "#065f46" }}>
                         Auto-resolved {verifyReport.auto_alerts_resolved} open 24/7 monitoring alert(s).
                       </p>
                     )}
                   </div>
                 )}
 
-                {auditResult.autonomous_validation && (
-                  <div className="gs-finding-item" style={{ background: "#f8fafc", borderColor: "#cbd5e1" }}>
-                    <div className="gs-finding-head">
-                      <h3>Autonomous Validation &amp; Confidence</h3>
-                      <span className="gs-pill gs-pill-green">
-                        {Math.round((auditResult.autonomous_validation.average_confidence ?? 1) * 100)}% Confidence ·{" "}
-                        {auditResult.autonomous_validation.confirmed_count ?? 0} Proof-Verified
-                      </span>
-                    </div>
-                    <p style={{ marginTop: "4px" }}>{auditResult.autonomous_validation.plain_summary}</p>
-                  </div>
-                )}
+                {/* Executive 2-Column Bento: Verified Controls vs Priority Focus & Proof */}
+                {((auditResult.passed_checks && auditResult.passed_checks.length > 0) ||
+                  auditResult.realtime_management ||
+                  auditResult.autonomous_validation ||
+                  auditResult.attack_graph?.critical_choke_point ||
+                  auditResult.http_telemetry?.deep_inventory) && (
+                  <div className="gs-bento-2">
+                    {/* Left Bento Card: Passed Controls & Live Telemetry */}
+                    <div className="gs-pro-card">
+                      <div className="gs-pro-card-head">
+                        <h3>What Passed Live Checks</h3>
+                        {auditResult.passed_checks && (
+                          <span className="gs-pill gs-pill-green">
+                            {auditResult.passed_checks.length} Verified
+                          </span>
+                        )}
+                      </div>
+                      {auditResult.passed_checks && auditResult.passed_checks.length > 0 ? (
+                        <div className="gs-checklist-grid">
+                          {auditResult.passed_checks.map((chk) => (
+                            <div className="gs-check-row" key={chk.id} title={chk.detail}>
+                              <span className="gs-check-icon" aria-hidden="true">
+                                <Check size={11} />
+                              </span>
+                              <div>
+                                <strong style={{ display: "block", fontSize: "12.5px", fontWeight: 700, color: "#0f172a" }}>
+                                  {chk.label}
+                                </strong>
+                                <span style={{ fontSize: "11.5px", color: "#64748b" }}>{chk.detail}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p style={{ margin: 0, fontSize: "13px", color: "#64748b" }}>
+                          Run a Live Check to verify real-time TLS, DNS SPF/DMARC, CORS, and header protections.
+                        </p>
+                      )}
 
-                {auditResult.attack_graph?.critical_choke_point && (
-                  <div className="gs-finding-item" style={{ background: "var(--amber-soft)", borderColor: "#f59e0b" }}>
-                    <div className="gs-finding-head">
-                      <h3>Priority Fix First — Stops Maximum Attack Risk</h3>
-                      <span className="gs-pill gs-pill-amber">
-                        Blocks {auditResult.attack_graph.critical_choke_point.paths_broken_count || 1} Entry Path(s)
-                      </span>
+                      {auditResult.realtime_management?.checked_live_now && auditResult.realtime_management.checked_live_now.length > 0 && (
+                        <div style={{ marginTop: "auto", paddingTop: "10px", borderTop: "1px solid #f1f5f9", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                          <span style={{ fontSize: "12px", color: "#475569" }}>
+                            <strong>Checked Live:</strong> {auditResult.realtime_management.checked_live_now.join(" · ")}
+                          </span>
+                          {!auditResult.realtime_management.continuous_monitoring_active &&
+                            !monitors.some((m) => m.target_domain.toLowerCase() === auditResult.target_domain.toLowerCase()) &&
+                            auditResult.scan_mode !== "SANDBOX_DEMO_SIMULATION" && (
+                              <button
+                                type="button"
+                                className="gs-btn gs-btn-primary gs-btn-sm"
+                                disabled={monLoading}
+                                onClick={() => {
+                                  void handleCreateMonitor(auditResult.target_url);
+                                  setActiveTab("intel");
+                                }}
+                              >
+                                Enable 24/7 Real-Time Protection
+                              </button>
+                            )}
+                        </div>
+                      )}
                     </div>
-                    <p>
-                      Fix <strong>{auditResult.attack_graph.critical_choke_point.title}</strong> first—resolving this single weakness breaks reachable paths to customer data or internal portals.
-                    </p>
-                  </div>
-                )}
 
-                {auditResult.http_telemetry?.deep_inventory && (
-                  <div className="gs-finding-item">
-                    <div className="gs-finding-head">
-                      <h3>Full Web App Inspection Coverage</h3>
-                      <span className="gs-pill gs-pill-green">Deep Scan Complete</span>
+                    {/* Right Bento Card: Priority Fix, Validation Confidence & Deep Coverage */}
+                    <div className="gs-pro-card">
+                      {auditResult.autonomous_validation && (
+                        <>
+                          <div className="gs-pro-card-head">
+                            <h3>Autonomous Validation &amp; Confidence</h3>
+                            <span className="gs-pill gs-pill-green">
+                              {Math.round((auditResult.autonomous_validation.average_confidence ?? 1) * 100)}% Confidence ·{" "}
+                              {auditResult.autonomous_validation.confirmed_count ?? 0} Proof-Verified
+                            </span>
+                          </div>
+                          <p style={{ margin: 0, fontSize: "13px", lineHeight: 1.5, color: "#475569" }}>
+                            {auditResult.autonomous_validation.plain_summary}
+                          </p>
+                        </>
+                      )}
+
+                      {auditResult.attack_graph?.critical_choke_point && (
+                        <div className="gs-priority-callout">
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: "13px", color: "#92400e" }}>Priority Fix First</strong>
+                            <span className="gs-pill gs-pill-amber">
+                              Blocks {auditResult.attack_graph.critical_choke_point.paths_broken_count || 1} Entry Path(s)
+                            </span>
+                          </div>
+                          <p style={{ margin: "4px 0 0", fontSize: "12.5px", lineHeight: 1.45, color: "#78350f" }}>
+                            Fix <strong>{auditResult.attack_graph.critical_choke_point.title}</strong> first to break reachable paths to customer data or internal portals.
+                          </p>
+                        </div>
+                      )}
+
+                      {auditResult.http_telemetry?.deep_inventory && (
+                        <div className="gs-stat-strip" style={{ marginTop: "auto" }}>
+                          <div className="gs-stat-cell">
+                            <span>Pages</span>
+                            <strong>{auditResult.http_telemetry.deep_inventory.pages_crawled ?? 0}</strong>
+                          </div>
+                          <div className="gs-stat-cell">
+                            <span>JS Bundles</span>
+                            <strong>{auditResult.http_telemetry.deep_inventory.js_bundles_scanned ?? 0}</strong>
+                          </div>
+                          <div className="gs-stat-cell">
+                            <span>APIs</span>
+                            <strong>{auditResult.http_telemetry.deep_inventory.api_routes_mapped ?? 0}</strong>
+                          </div>
+                          <div className="gs-stat-cell">
+                            <span>Forms</span>
+                            <strong>{auditResult.http_telemetry.deep_inventory.forms_checked ?? 0}</strong>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
-                      <span className="gs-pill gs-pill-green">Pages Crawled: {auditResult.http_telemetry.deep_inventory.pages_crawled ?? 0}</span>
-                      <span className="gs-pill gs-pill-green">JS Bundles Scanned: {auditResult.http_telemetry.deep_inventory.js_bundles_scanned ?? 0}</span>
-                      <span className="gs-pill gs-pill-green">APIs Mapped: {auditResult.http_telemetry.deep_inventory.api_routes_mapped ?? 0}</span>
-                      <span className="gs-pill gs-pill-green">Forms Checked: {auditResult.http_telemetry.deep_inventory.forms_checked ?? 0}</span>
-                    </div>
-                    {(auditResult.discovered_endpoints || []).length > 0 && (
-                      <p style={{ marginTop: "8px", fontSize: "12.5px", color: "var(--ink-muted)", wordBreak: "break-word" }}>
-                        <strong>Sample Mapped Routes:</strong> {(auditResult.discovered_endpoints || []).slice(0, 8).join(" · ")}
-                      </p>
-                    )}
                   </div>
                 )}
 
                 {auditResult.orchestration_plan && (
-                  <div className="gs-finding-item" style={{ background: "#f7fcf9", borderColor: "#bbf7d0" }}>
-                    <div className="gs-finding-head">
+                  <div className="gs-pro-card">
+                    <div className="gs-pro-card-head">
                       <h3>AI Tailored Test Plan — Automatically Matched to Your Site</h3>
                       <span className="gs-pill gs-pill-green">
                         {auditResult.orchestration_plan.selected_agent_count ?? 0} Selected ·{" "}
@@ -2021,45 +2052,32 @@ export default function DashboardWorkspace() {
                           : ""}
                       </span>
                     </div>
-                    <p style={{ marginTop: "4px" }}>{auditResult.orchestration_plan.plain_summary}</p>
+                    <p style={{ margin: 0, fontSize: "13px", lineHeight: 1.5, color: "#475569" }}>
+                      {auditResult.orchestration_plan.plain_summary}
+                    </p>
                     {(auditResult.orchestration_plan.detected_badges || []).length > 0 && (
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                         {(auditResult.orchestration_plan.detected_badges || []).map((badge) => (
-                          <span className="gs-pill gs-pill-green" key={badge}>
+                          <span className="gs-meta-chip" key={badge}>
                             {badge}
                           </span>
                         ))}
                       </div>
                     )}
                     {(auditResult.orchestration_plan.selected_groups || []).length > 0 && (
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
-                          gap: "8px",
-                          marginTop: "10px",
-                        }}
-                      >
+                      <div className="gs-plan-grid">
                         {(auditResult.orchestration_plan.selected_groups || []).map((grp) => (
-                          <div
-                            key={grp.key}
-                            style={{
-                              background: "#ffffff",
-                              border: "1px solid #d1fae5",
-                              borderRadius: "10px",
-                              padding: "10px 12px",
-                            }}
-                          >
-                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#052e16" }}>
+                          <div className="gs-plan-subcard" key={grp.key}>
+                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
                               {grp.title} ({grp.agent_count})
                             </div>
-                            <div style={{ fontSize: "12px", color: "#374151", marginTop: "3px" }}>{grp.reason}</div>
+                            <div style={{ fontSize: "12px", color: "#475569", marginTop: "3px", lineHeight: 1.4 }}>{grp.reason}</div>
                           </div>
                         ))}
                       </div>
                     )}
                     {(auditResult.orchestration_plan.skipped_groups || []).length > 0 && (
-                      <p style={{ marginTop: "10px", fontSize: "12px", color: "var(--ink-muted)" }}>
+                      <p style={{ margin: 0, fontSize: "12px", color: "#64748b" }}>
                         <strong>Skipped non-applicable tests:</strong>{" "}
                         {(auditResult.orchestration_plan.skipped_groups || [])
                           .map((grp) => `${grp.title}`)
@@ -2071,21 +2089,25 @@ export default function DashboardWorkspace() {
                 )}
 
                 {/* 2-Option Remediation Choice Guide (Self-Serve vs GrayStrike Team) */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "12px" }}>
-                  <div className="gs-finding-item">
-                    <div className="gs-finding-head">
+                <div className="gs-bento-2">
+                  <div className="gs-pro-card">
+                    <div className="gs-pro-card-head">
                       <h3>Option 1: Fix It Yourself</h3>
                       <span className="gs-pill gs-pill-green">Self-Serve / Developer</span>
                     </div>
-                    <p>Share the Copy Fix instructions below with your developer, turn on 1-Click Shield, or scan GitHub code.</p>
+                    <p style={{ margin: 0, fontSize: "13px", color: "#475569", lineHeight: 1.5 }}>
+                      Share the Copy Fix instructions below with your developer, turn on 1-Click Shield, or scan GitHub code.
+                    </p>
                   </div>
-                  <div className="gs-finding-item">
-                    <div className="gs-finding-head">
+                  <div className="gs-pro-card">
+                    <div className="gs-pro-card-head">
                       <h3>Option 2: Fix With GrayStrike Team</h3>
                       <span className="gs-pill gs-pill-amber">Done-For-You</span>
                     </div>
-                    <p>Short on time? Send this scan directly to our engineers—we share a simple fix plan before touching anything.</p>
-                    <div className="gs-action-row" style={{ marginTop: "8px" }}>
+                    <p style={{ margin: 0, fontSize: "13px", color: "#475569", lineHeight: 1.5 }}>
+                      Short on time? Send this scan directly to our engineers—we share a simple fix plan before touching anything.
+                    </p>
+                    <div className="gs-action-row" style={{ marginTop: "auto" }}>
                       <button
                         type="button"
                         className="gs-btn gs-btn-primary gs-btn-sm"
@@ -2242,14 +2264,20 @@ export default function DashboardWorkspace() {
                           : sevUpper === "LOW"
                             ? "gs-pill-green"
                             : "gs-pill-amber";
+                      const sevBorderClass =
+                        sevUpper === "CRITICAL" || sevUpper === "HIGH"
+                          ? "gs-finding-sev-red"
+                          : sevUpper === "LOW"
+                            ? "gs-finding-sev-green"
+                            : "gs-finding-sev-amber";
                       return (
-                      <div className="gs-finding-item" key={`${f.cwe || "item"}-${idx}`}>
+                      <div className={`gs-finding-pro ${sevBorderClass}`} key={`${f.cwe || "item"}-${idx}`}>
                         <div className="gs-finding-head">
                           <span className={`gs-pill ${sevClass}`}>{sevLabel}</span>
                           <span className="gs-pill gs-pill-green">{f.business_summary?.quick_action || (f.smt_verified ? "Verified Safe Fix" : "1-Click Fix Available")}</span>
                         </div>
-                        <h3>{f.business_summary?.plain_title || f.title}</h3>
-                        <p>{f.business_summary?.business_impact || f.location}</p>
+                        <h3 style={{ margin: 0, fontSize: "15.5px", fontWeight: 700, color: "#0f172a" }}>{f.business_summary?.plain_title || f.title}</h3>
+                        <p style={{ margin: 0, fontSize: "13.5px", lineHeight: 1.5, color: "#475569" }}>{f.business_summary?.business_impact || f.location}</p>
                         <p style={{ marginTop: "6px", fontSize: "12.5px", color: "var(--ink-muted)" }}>
                           <strong>Where to apply:</strong> {getFixPlacementHint(f.cwe, f.business_summary?.copy_fix || "")}
                         </p>
