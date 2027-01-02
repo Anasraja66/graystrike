@@ -7,6 +7,7 @@ without blocking callers when SMTP alerts are disabled in dev/testing.
 from __future__ import annotations
 
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 import html
 import logging
 import os
@@ -51,10 +52,14 @@ def send_security_notification(
             "reason": "SMTP credentials are not configured cleanly.",
         }
 
+    domain_part = user.split("@", 1)[1] if "@" in user else "graystrike.co.uk"
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"GrayStrike Security <{user}>"
     msg["To"] = clean_recipient
+    msg["Reply-To"] = user
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain_part)
     msg.set_content(body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
@@ -102,60 +107,49 @@ def send_welcome_email(
     unsubscribe_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Sends a branded onboarding welcome email on signup or first login (Google or Email)
-    with a UK-GDPR/PECR-compliant opt-out footer.
+    Sends a clean, personal transactional onboarding email on signup or first login
+    crafted to pass strict deliverability checks and land in Gmail Primary.
     """
     display_name = (full_name or "").strip() or "there"
     safe_name = html.escape(display_name)
     method_label = "Google Sign-In" if auth_provider == "google" else "Email"
-    unsub_line_txt = (
-        f"\nManage email preferences or unsubscribe from updates: {unsubscribe_url}\n"
-        if unsubscribe_url
-        else ""
-    )
-    unsub_html = (
-        f'<p style="margin-top:16px;font-size:12px;color:#64748b;">'
-        f'Want fewer updates? <a href="{html.escape(unsubscribe_url, quote=True)}" style="color:#0f766e;">Unsubscribe from GrayStrike product updates</a>.'
-        f"</p>"
-        if unsubscribe_url
-        else ""
-    )
 
-    subject = "Welcome to GrayStrike — Your Website Security Workspace Is Ready"
+    subject = "Your GrayStrike security workspace is ready"
     body = (
         f"Hi {display_name},\n\n"
-        f"Welcome to GrayStrike! You signed in cleanly using {method_label}.\n\n"
-        f"Here is what you can do right away in your workspace (https://graystrike.co.uk/dashboard):\n"
-        f"1. Run a 30-Second Live Check on your website to see your real safety score & passed controls.\n"
-        f"2. Download your plain-English UK Cyber Essentials Evidence PDF.\n"
-        f"3. Turn on 24/7 Real-Time Monitoring or ask our team to deploy fixes for you.\n\n"
-        f"Need help? Reply to this email or open Support right inside your dashboard.\n\n"
-        f"— GrayStrike Security Team\n"
-        f"https://graystrike.co.uk{unsub_line_txt}"
+        f"Your GrayStrike account is active via {method_label}.\n\n"
+        f"You can open your workspace anytime here:\n"
+        f"https://graystrike.co.uk/dashboard\n\n"
+        f"From your dashboard you can:\n"
+        f"- Run a 30-second live check on your website and view passed controls\n"
+        f"- Download your plain-English UK Cyber Essentials PDF report\n"
+        f"- Turn on 24/7 monitoring or message our engineers if you need hands-on help\n\n"
+        f"Just reply to this email if you would like us to review a domain with you.\n\n"
+        f"Best regards,\n"
+        f"GrayStrike Security\n"
+        f"security@graystrike.co.uk | https://graystrike.co.uk\n"
     )
-    html_body = f"""
-    <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#f8fafc;color:#0f172a;">
-      <div style="background:#003d3d;color:#ffffff;padding:20px 24px;border-radius:12px 12px 0 0;">
-        <strong style="font-size:18px;letter-spacing:-0.01em;">GrayStrike Security</strong>
-        <div style="font-size:12px;color:#a7f3d0;margin-top:4px;">Signed in via {html.escape(method_label)}</div>
-      </div>
-      <div style="background:#ffffff;padding:24px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 12px 12px;">
-        <h2 style="margin:0 0 12px;font-size:20px;color:#0f172a;">Welcome to GrayStrike, {safe_name}!</h2>
-        <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#334155;">
-          Your website security workspace is live and ready. Check your external posture, verify what already passes, and fix gaps without complex setup.
-        </p>
-        <ul style="padding-left:18px;margin:0 0 18px;font-size:14px;line-height:1.7;color:#334155;">
-          <li><strong>30-Second Website Check:</strong> Spot missing headers, cookie flags, and DNS spoofing gaps.</li>
-          <li><strong>Cyber Essentials PDF:</strong> Export a clean report showing passed controls &amp; fixes.</li>
-          <li><strong>24/7 Monitoring &amp; Team Help:</strong> Watch for security drift or hand fixes straight to our team.</li>
-        </ul>
-        <a href="https://graystrike.co.uk/dashboard" style="display:inline-block;background:#00bd57;color:#052e16;font-weight:700;text-decoration:none;padding:11px 18px;border-radius:8px;font-size:14px;">
-          Open Your Security Dashboard
-        </a>
-        {unsub_html}
-      </div>
-    </div>
-    """
+    html_body = (
+        "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+        "max-width:580px;margin:0;padding:12px 4px;color:#0f172a;font-size:15px;line-height:1.6;\">"
+        f"<p style=\"margin:0 0 14px;\">Hi {safe_name},</p>"
+        f"<p style=\"margin:0 0 14px;\">Your GrayStrike account is now active via <strong>{html.escape(method_label)}</strong>.</p>"
+        "<p style=\"margin:0 0 10px;\">Open your dashboard anytime at "
+        "<a href=\"https://graystrike.co.uk/dashboard\" style=\"color:#0f766e;font-weight:600;\">graystrike.co.uk/dashboard</a> "
+        "to:</p>"
+        "<ul style=\"margin:0 0 16px;padding-left:20px;\">"
+        "<li>Run a 30-second live check on your website and see verified passed controls</li>"
+        "<li>Download your plain-English UK Cyber Essentials PDF report</li>"
+        "<li>Enable 24/7 monitoring or request direct help from our engineers</li>"
+        "</ul>"
+        "<p style=\"margin:0 0 16px;\">Simply reply to this email if you want our team to check your site with you.</p>"
+        "<p style=\"margin:0;color:#475569;font-size:13.5px;\">"
+        "Best regards,<br>"
+        "<strong style=\"color:#0f172a;\">GrayStrike Security</strong><br>"
+        "security@graystrike.co.uk &middot; graystrike.co.uk"
+        "</p>"
+        "</div>"
+    )
     return send_security_notification(
         recipient=recipient,
         subject=subject,
