@@ -9,12 +9,12 @@ import {
   LogOut,
   Menu,
   RefreshCw,
-  Shield,
   ShieldAlert,
   Ticket,
   Users,
   X,
 } from "lucide-react";
+import BrandLogo from "@/components/BrandLogo";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "gs_access_token";
@@ -226,8 +226,7 @@ export default function AdminConsoleView() {
       {/* Mobile Compact Header */}
       <div className="gs-mobile-bar">
         <Link className="gs-brand" href="/admin" style={{ fontSize: "17px" }}>
-          <Shield size={20} color="#00eb6e" aria-hidden="true" />
-          <span>graystrike crm</span>
+          <BrandLogo label="graystrike crm" size={20} darkSurface />
         </Link>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <span className="gs-pill gs-pill-green">OWNER</span>
@@ -249,8 +248,7 @@ export default function AdminConsoleView() {
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
           <Link className="gs-brand gs-desktop-brand" href="/admin">
-            <Shield size={24} color="#00eb6e" aria-hidden="true" />
-            <span>graystrike crm</span>
+            <BrandLogo label="graystrike crm" size={24} darkSurface />
           </Link>
 
           <div className="gs-dash-org">

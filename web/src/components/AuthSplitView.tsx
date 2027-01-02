@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { getApp, getApps, initializeApp } from "@firebase/app";
 import { GoogleAuthProvider, getAuth, signInWithPopup } from "@firebase/auth";
 import { ArrowRight, Check, Loader2, LockKeyhole, Mail, ShieldCheck, User } from "lucide-react";
+import BrandLogo from "@/components/BrandLogo";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 const TOKEN_STORAGE_KEY = "gs_access_token";
@@ -149,12 +150,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
         <div className="gs-auth-inner">
           <div className="gs-auth-topbar">
             <Link className="gs-brand" href="/" style={{ color: "var(--teal-deep)" }}>
-              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                <circle cx="12" cy="14" r="9.5" stroke="#043933" strokeWidth="2.6" />
-                <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-                <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-              </svg>
-              <span>graystrike</span>
+              <BrandLogo size={26} darkSurface={false} />
             </Link>
 
             <button

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import BrandLogo from "@/components/BrandLogo";
 
 export default function PublicPageChrome({
   children,
@@ -24,12 +25,7 @@ export default function PublicPageChrome({
         >
           <div style={{ display: "flex", alignItems: "center", gap: "28px", flexWrap: "wrap" }}>
             <Link className="gs-brand" href="/">
-              <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
-                <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-                <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-              </svg>
-              <span>graystrike</span>
+              <BrandLogo size={24} darkSurface />
             </Link>
             <nav style={{ display: "flex", gap: "20px", fontSize: "14px", fontWeight: 600, color: "rgba(255,255,255,0.86)" }}>
               <Link href="/">Home</Link>

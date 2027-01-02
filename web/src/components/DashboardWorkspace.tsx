@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import BrandLogo from "@/components/BrandLogo";
 import AgentFirewallTab from "@/components/AgentFirewallTab";
 import {
   Activity,
@@ -1278,12 +1279,7 @@ export default function DashboardWorkspace() {
       {/* Compact Mobile Top Bar */}
       <div className="gs-mobile-bar">
         <Link className="gs-brand" href="/" style={{ fontSize: "17px" }}>
-          <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
-            <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-            <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-          </svg>
-          <span>graystrike</span>
+          <BrandLogo size={20} darkSurface />
         </Link>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <button
@@ -1318,12 +1314,7 @@ export default function DashboardWorkspace() {
       <aside className={`gs-dash-sidebar${mobileMenuOpen ? " gs-sidebar-open" : ""}`} aria-label="Dashboard modules">
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <Link className="gs-brand gs-desktop-brand" href="/">
-            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-              <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
-              <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-              <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-            </svg>
-            <span>graystrike</span>
+            <BrandLogo size={24} darkSurface />
           </Link>
 
           <div className="gs-dash-org">

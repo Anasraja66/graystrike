@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import BrandLogo from "@/components/BrandLogo";
 import {
   ArrowRight,
   Building2,
@@ -241,12 +242,7 @@ export default function GrayStrikeLanding() {
           <nav className="gs-nav" aria-label="Main navigation">
             <div className="gs-nav-left">
               <Link className="gs-brand" href="/">
-                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                  <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
-                  <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-                  <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-                </svg>
-                <span>graystrike</span>
+                <BrandLogo size={24} darkSurface />
               </Link>
 
               <div className="gs-nav-links">
@@ -650,12 +646,7 @@ export default function GrayStrikeLanding() {
         <div className="gs-container">
           <div className="gs-footer-brand-row">
             <Link className="gs-brand" href="/">
-              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                <circle cx="12" cy="14" r="9.5" stroke="#ffffff" strokeWidth="2.6" />
-                <path d="M16 4.8A9.5 9.5 0 0 1 16 23.2" fill="#00eb6e" />
-                <circle cx="16.5" cy="14" r="5" fill="#00eb6e" />
-              </svg>
-              <span>graystrike</span>
+              <BrandLogo size={24} darkSurface />
             </Link>
 
             <a
