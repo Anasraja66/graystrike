@@ -639,6 +639,15 @@ def test_anti_bomb_anti_rebinding_and_meta_tag_verification():
     with pytest.raises(ValueError, match="security limit"):
         SSRFGuard.extract_bounded_text(oversized_resp)
 
+    # Large real-world homepages are truncated (not rejected) when the scanner opts in
+    big_resp = MagicMock(spec=httpx.Response)
+    big_resp.headers = httpx.Headers([("content-length", str(5 * 1024 * 1024))])
+    big_resp.content = b"a" * (2 * 1024 * 1024)
+    truncated = SSRFGuard.extract_bounded_text(big_resp, max_bytes=1_048_576, truncate=True)
+    assert len(truncated) == 1_048_576
+    with pytest.raises(ValueError, match="security limit"):
+        SSRFGuard.extract_bounded_text(big_resp, max_bytes=1_048_576)
+
     with patch("backend.app.services.ssrf_guard.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]):
         with pytest.raises(SSRFBlockedError, match="rebinding"):
             SSRFGuard.reverify_dns_anti_rebinding("rebind.example.com", 443)

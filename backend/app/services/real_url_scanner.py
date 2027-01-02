@@ -222,7 +222,9 @@ class RealURLScanner:
                     current_url = next_validation.normalized_url
                     redirect_chain.append(current_url)
                     continue
-                bounded_html_body = SSRFGuard.extract_bounded_text(resp, max_bytes=self.MAX_RESPONSE_BYTES)
+                bounded_html_body = SSRFGuard.extract_bounded_text(
+                    resp, max_bytes=self.MAX_RESPONSE_BYTES, truncate=True
+                )
                 response = resp
                 break
 

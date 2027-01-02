@@ -198,10 +198,14 @@ class SSRFGuard:
         return verified_ips
 
     @classmethod
-    def extract_bounded_text(cls, resp: object, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
-        """Enforces declared Content-Length and in-memory byte bounds on untrusted HTTP responses."""
+    def extract_bounded_text(cls, resp: object, max_bytes: int = MAX_RESPONSE_BYTES, truncate: bool = False) -> str:
+        """
+        Enforces declared Content-Length and in-memory byte bounds on untrusted HTTP responses.
+        With truncate=True, oversized bodies are cut to max_bytes instead of rejected, so large
+        real-world homepages can still have their headers and first bytes of HTML inspected.
+        """
         headers = getattr(resp, "headers", None)
-        if headers is not None and hasattr(headers, "get"):
+        if not truncate and headers is not None and hasattr(headers, "get"):
             raw_len = headers.get("content-length")
             if isinstance(raw_len, str) and raw_len.strip().isdigit() and int(raw_len.strip()) > max_bytes:
                 raise ValueError(f"Target response exceeded {max_bytes} byte security limit.")
@@ -209,7 +213,9 @@ class SSRFGuard:
         raw_content = getattr(resp, "content", None)
         if isinstance(raw_content, (bytes, bytearray)):
             if len(raw_content) > max_bytes:
-                raise ValueError(f"Target response body exceeded {max_bytes} byte security limit.")
+                if not truncate:
+                    raise ValueError(f"Target response body exceeded {max_bytes} byte security limit.")
+                raw_content = bytes(raw_content[:max_bytes])
             return bytes(raw_content).decode("utf-8", errors="replace")
 
         raw_text = getattr(resp, "text", "")
