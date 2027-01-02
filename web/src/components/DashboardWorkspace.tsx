@@ -389,8 +389,8 @@ export default function DashboardWorkspace() {
   } | null>(null);
 
   // GitHub Repo SAST & PR Bot state
-  const [ghOwner, setGhOwner] = useState("Anasraja66");
-  const [ghRepo, setGhRepo] = useState("graystrike");
+  const [ghOwner, setGhOwner] = useState("your-github-org");
+  const [ghRepo, setGhRepo] = useState("web-app");
   const [ghBranch, setGhBranch] = useState("main");
   const [ghToken, setGhToken] = useState("");
   const [ghFilePath, setGhFilePath] = useState("src/api/orders.js");

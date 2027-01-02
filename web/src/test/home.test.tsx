@@ -84,8 +84,8 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
     expect(screen.getByText(/Encrypted Auth/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText(/Anas Raja/i), { target: { value: "Anas" } });
-    fireEvent.change(screen.getByPlaceholderText(/Anas Technology Ltd/i), { target: { value: "GrayStrike" } });
+    fireEvent.change(screen.getByPlaceholderText(/Alex Morgan/i), { target: { value: "Alex" } });
+    fireEvent.change(screen.getByPlaceholderText(/Acme Security Ltd/i), { target: { value: "GrayStrike" } });
     fireEvent.change(screen.getByPlaceholderText(/name@company\.co\.uk/i), { target: { value: "founder@company.co.uk" } });
     fireEvent.change(screen.getByPlaceholderText(/••••••••/), { target: { value: "StrongPass123!" } });
     fireEvent.change(screen.getByPlaceholderText(/Re-enter password/i), { target: { value: "DifferentPass123!" } });

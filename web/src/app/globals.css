@@ -878,27 +878,30 @@ a {
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.gs-step-num {
-  width: 30px;
-  height: 30px;
+.gs-step-item .gs-step-num {
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   background: var(--emerald);
   color: var(--teal-deep);
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-weight: 800;
   font-size: 15px;
+  line-height: 1;
   flex: none;
+  margin-top: 2px;
 }
 
 .gs-step-item strong {
   display: block;
   font-size: 17px;
   font-weight: 700;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
 }
 
-.gs-step-item span {
+.gs-step-item span:not(.gs-step-num) {
   display: block;
   font-size: 15px;
   line-height: 1.5;

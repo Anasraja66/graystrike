@@ -213,7 +213,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Anas Raja"
+                      placeholder="Alex Morgan"
                     />
                   </div>
                 </label>
@@ -227,7 +227,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
                       required
                       value={orgName}
                       onChange={(e) => setOrgName(e.target.value)}
-                      placeholder="Anas Technology Ltd"
+                      placeholder="Acme Security Ltd"
                     />
                   </div>
                 </label>

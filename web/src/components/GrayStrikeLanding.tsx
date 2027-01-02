@@ -749,7 +749,7 @@ export default function GrayStrikeLanding() {
             <div className="gs-footer-col">
               <h4>Company</h4>
               <ul>
-                <li><a href="#scan-input">Anas Technology Ltd</a></li>
+                <li><a href="#scan-input">GrayStrike Ltd</a></li>
                 <li><Link href="/audit-console">Reviewer Sign In</Link></li>
                 <li><a href="#features">UK &amp; EU Readiness</a></li>
               </ul>
