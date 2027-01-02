@@ -2,12 +2,15 @@
 Authentication API — Register, Login, Email 6-Digit OTP 2FA, Profile
 """
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
+from fastapi.responses import HTMLResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+import asyncio
 import os
 import secrets
 import hashlib
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -26,7 +29,7 @@ from app.schemas.auth import (
     UserResponse,
 )
 from backend.app.services.audit_telemetry_store import RateLimitExceededError, SlidingWindowRateLimiter
-from backend.app.services.email_notifier import send_auth_otp_email
+from backend.app.services.email_notifier import send_auth_otp_email, send_welcome_email
 from app.services.firebase_auth import get_firebase_public_config, verify_firebase_id_token
 from backend.app.services.persistence_store import persistence_store
 
@@ -41,6 +44,62 @@ def _enforce_auth_rate_limit(request: Request, bucket_key: str) -> None:
         auth_rate_limiter.check_and_consume(f"auth:{bucket_key}:{client_ip}")
     except RateLimitExceededError as exc:
         raise HTTPException(status_code=429, detail=str(exc))
+
+
+def _send_and_record_welcome(
+    email: str,
+    full_name: str,
+    auth_provider: str,
+    unsubscribe_token: str,
+) -> None:
+    qs = urllib.parse.urlencode({"email": email, "token": unsubscribe_token})
+    unsub_url = f"https://graystrike.co.uk/api/v1/auth/marketing/unsubscribe?{qs}"
+    res = send_welcome_email(
+        recipient=email,
+        full_name=full_name,
+        auth_provider=auth_provider,
+        unsubscribe_url=unsub_url,
+    )
+    persistence_store.mark_welcome_email_result(
+        email=email,
+        sent=bool(res.get("sent", False)),
+        status_msg=str(res.get("reason") or ("sent" if res.get("sent") else "pending")),
+    )
+
+
+def _record_contact_and_send_welcome(
+    email: str,
+    full_name: Optional[str],
+    org_name: Optional[str],
+    auth_provider: str,
+    marketing_opt_in: Optional[bool] = None,
+) -> None:
+    contact = persistence_store.record_user_login_and_contact(
+        email=email,
+        full_name=full_name,
+        org_name=org_name,
+        auth_provider=auth_provider,
+        marketing_opt_in=marketing_opt_in,
+    )
+    if contact.get("should_send_welcome"):
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                asyncio.to_thread(
+                    _send_and_record_welcome,
+                    contact["email"],
+                    contact.get("full_name") or "",
+                    auth_provider,
+                    contact["unsubscribe_token"],
+                )
+            )
+        except RuntimeError:
+            _send_and_record_welcome(
+                contact["email"],
+                contact.get("full_name") or "",
+                auth_provider,
+                contact["unsubscribe_token"],
+            )
 
 
 async def _issue_token_for_user(user: User, db: AsyncSession) -> TokenResponse:
@@ -177,6 +236,13 @@ async def register(data: UserRegister, request: Request, db: AsyncSession = Depe
     """Register a new user and create their organization."""
     _enforce_auth_rate_limit(request, data.email.lower())
     user = await _create_user_and_org(data, verified=True, db=db)
+    _record_contact_and_send_welcome(
+        email=user.email,
+        full_name=user.full_name,
+        org_name=data.org_name,
+        auth_provider="email",
+        marketing_opt_in=data.marketing_opt_in,
+    )
     return await _issue_token_for_user(user, db)
 
 
@@ -195,6 +261,13 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
         )
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Account deactivated")
+    _record_contact_and_send_welcome(
+        email=user.email,
+        full_name=user.full_name,
+        org_name=None,
+        auth_provider="email",
+        marketing_opt_in=None,
+    )
     return await _issue_token_for_user(user, db)
 
 
@@ -265,6 +338,13 @@ async def otp_verify_and_issue_token(data: OtpVerifyRequest, request: Request, d
         user.is_verified = True
         await db.commit()
 
+    _record_contact_and_send_welcome(
+        email=user.email,
+        full_name=user.full_name,
+        org_name=None,
+        auth_provider="email",
+        marketing_opt_in=None,
+    )
     return await _issue_token_for_user(user, db)
 
 
@@ -353,7 +433,35 @@ async def login_with_google(
             user.is_superadmin = True
             await db.commit()
 
+    _record_contact_and_send_welcome(
+        email=user.email,
+        full_name=user.full_name,
+        org_name=None,
+        auth_provider="google",
+        marketing_opt_in=data.marketing_opt_in,
+    )
     return await _issue_token_for_user(user, db)
+
+
+@router.get("/marketing/unsubscribe", response_class=HTMLResponse)
+async def marketing_unsubscribe(email: str = Query(...), token: str = Query(...)):
+    """One-click UK GDPR / PECR marketing opt-out handler."""
+    ok = persistence_store.unsubscribe_marketing_contact(email=email, token=token)
+    msg = (
+        "You have been unsubscribed from GrayStrike product and marketing updates."
+        if ok
+        else "This unsubscribe link is invalid or has already been processed."
+    )
+    return HTMLResponse(
+        content=(
+            "<!doctype html><html><body style='font-family:Arial,sans-serif;max-width:520px;margin:60px auto;padding:24px;'>"
+            "<h2>GrayStrike Email Preferences</h2>"
+            f"<p>{msg}</p>"
+            "<a href='https://graystrike.co.uk'>Return to GrayStrike</a>"
+            "</body></html>"
+        ),
+        status_code=200 if ok else 400,
+    )
 
 
 @router.get("/me", response_model=UserResponse)

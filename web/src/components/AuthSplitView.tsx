@@ -24,6 +24,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
   const [orgName, setOrgName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [ssoNotice, setSsoNotice] = useState("");
 
@@ -58,7 +59,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
       const loginRes = await fetch(`${API_BASE}/api/v1/auth/google`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id_token: idToken }),
+        body: JSON.stringify({ id_token: idToken, marketing_opt_in: marketingOptIn }),
       });
       const data = await loginRes.json().catch(() => ({}));
       if (!loginRes.ok || !data?.access_token) {
@@ -114,6 +115,7 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
                 password,
                 full_name: fullName.trim() || "Security Owner",
                 org_name: orgName.trim() || "My Company",
+                marketing_opt_in: marketingOptIn,
               }),
             });
 
@@ -296,6 +298,27 @@ export default function AuthSplitView({ initialMode = "login" }: { initialMode?:
               <Check size={16} color="var(--emerald-text)" aria-hidden="true" />
               <span>Rate-limited login &amp; encrypted password protection</span>
             </div>
+
+            <label
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "8px",
+                marginTop: "10px",
+                fontSize: "12.5px",
+                lineHeight: 1.45,
+                color: "var(--ink-secondary)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={marketingOptIn}
+                onChange={(e) => setMarketingOptIn(e.target.checked)}
+                style={{ marginTop: "2px", accentColor: "var(--teal-deep)" }}
+              />
+              <span>Send me security alerts, product updates &amp; tips (optional — unsubscribe anytime)</span>
+            </label>
 
             <p className="gs-auth-legal">
               GrayStrike runs safe checks without breaking your live site, and never changes code without your team&apos;s approval.

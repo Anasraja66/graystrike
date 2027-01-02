@@ -245,3 +245,77 @@ def test_support_chatbot_and_public_ticket_booking():
     )
     assert tkt_res.status_code == 200
     assert tkt_res.json()["request_id"].startswith("tkt_")
+
+
+def test_welcome_email_and_marketing_opt_in_on_signup_google_and_unsubscribe():
+    sent_calls = []
+
+    def fake_welcome(recipient: str, full_name: str = "", auth_provider: str = "email", unsubscribe_url=None):
+        sent_calls.append({
+            "recipient": recipient,
+            "full_name": full_name,
+            "auth_provider": auth_provider,
+            "unsubscribe_url": unsubscribe_url,
+        })
+        return {"sent": True, "recipient": recipient}
+
+    reg_email = f"welcome-{uuid.uuid4().hex[:8]}@company.co.uk"
+    google_email = f"gwelcome-{uuid.uuid4().hex[:8]}@company.co.uk"
+
+    async def fake_verify(id_token: str, expected_project_id=None):
+        return {"uid": "g-uid-welcome", "email": google_email, "full_name": "Google Welcome", "picture": None}
+
+    with (
+        patch("app.api.v1.auth.send_welcome_email", side_effect=fake_welcome),
+        patch("backend.app.api.v1.auth.send_welcome_email", side_effect=fake_welcome),
+        patch("app.api.v1.auth.verify_firebase_id_token", side_effect=fake_verify),
+        patch("backend.app.api.v1.auth.verify_firebase_id_token", side_effect=fake_verify),
+    ):
+        r1 = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": reg_email,
+                "password": "StrongPassword123!",
+                "full_name": "Email Founder",
+                "org_name": "Welcome Co",
+                "marketing_opt_in": True,
+            },
+        )
+        assert r1.status_code == 201
+
+        r2 = client.post(
+            "/api/v1/auth/google",
+            json={"id_token": "valid-firebase-id-token", "marketing_opt_in": True},
+        )
+        assert r2.status_code == 200
+
+        # Allow any background to_thread task to flush cleanly
+        import time as _time
+        for _ in range(20):
+            if len(sent_calls) >= 2:
+                break
+            _time.sleep(0.05)
+
+    assert len(sent_calls) == 2
+    by_email = {c["recipient"]: c for c in sent_calls}
+    assert by_email[reg_email]["auth_provider"] == "email"
+    assert by_email[google_email]["auth_provider"] == "google"
+    assert "unsubscribe" in (by_email[reg_email]["unsubscribe_url"] or "")
+
+    from backend.app.services.persistence_store import persistence_store
+    contacts = {c["email"]: c for c in persistence_store.list_marketing_contacts_admin(limit=500)}
+    assert contacts[reg_email]["marketing_opt_in"] is True
+    assert contacts[reg_email]["welcome_email_sent"] is True
+    assert contacts[google_email]["auth_provider"] == "google"
+
+    # One-click unsubscribe respects token verification
+    unsub_bad = client.get(f"/api/v1/auth/marketing/unsubscribe?email={reg_email}&token=wrong")
+    assert unsub_bad.status_code == 400
+    unsub_ok = client.get(
+        f"/api/v1/auth/marketing/unsubscribe?email={reg_email}&token={contacts[reg_email]['unsubscribe_token']}"
+    )
+    assert unsub_ok.status_code == 200
+    updated = {c["email"]: c for c in persistence_store.list_marketing_contacts_admin(limit=500)}
+    assert updated[reg_email]["unsubscribed"] is True
+    assert updated[reg_email]["marketing_opt_in"] is False
+

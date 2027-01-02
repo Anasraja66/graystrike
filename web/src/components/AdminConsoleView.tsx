@@ -40,6 +40,10 @@ type AdminUserItem = {
   is_active: boolean;
   is_verified: boolean;
   is_superadmin: boolean;
+  auth_provider?: string;
+  marketing_opt_in?: boolean;
+  unsubscribed?: boolean;
+  welcome_email_sent?: boolean;
   created_at?: string;
 };
 
@@ -176,7 +180,34 @@ export default function AdminConsoleView() {
   };
 
   if (!hydrated) {
-    return (
+    function exportMarketingCsv() {
+    const eligible = users.filter((u) => u.marketing_opt_in && !u.unsubscribed);
+    const rows = [
+      ["Email", "Name", "Organization", "Auth Provider", "Welcome Email Sent", "Marketing Opt-In"],
+      ...eligible.map((u) => [
+        u.email,
+        u.full_name || "",
+        u.org_name || "",
+        u.auth_provider || "email",
+        u.welcome_email_sent ? "yes" : "no",
+        "yes",
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "graystrike-marketing-contacts.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
       <main className="gs-console-shell">
         <div className="gs-container">
           <div className="gs-console-panel">
@@ -188,7 +219,34 @@ export default function AdminConsoleView() {
   }
 
   if (!token || accessDenied) {
-    return (
+    function exportMarketingCsv() {
+    const eligible = users.filter((u) => u.marketing_opt_in && !u.unsubscribed);
+    const rows = [
+      ["Email", "Name", "Organization", "Auth Provider", "Welcome Email Sent", "Marketing Opt-In"],
+      ...eligible.map((u) => [
+        u.email,
+        u.full_name || "",
+        u.org_name || "",
+        u.auth_provider || "email",
+        u.welcome_email_sent ? "yes" : "no",
+        "yes",
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "graystrike-marketing-contacts.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
       <main className="gs-console-shell">
         <div className="gs-container">
           <div className="gs-console-panel">
@@ -220,6 +278,33 @@ export default function AdminConsoleView() {
     setTab(next);
     setMobileMenuOpen(false);
   };
+
+  function exportMarketingCsv() {
+    const eligible = users.filter((u) => u.marketing_opt_in && !u.unsubscribed);
+    const rows = [
+      ["Email", "Name", "Organization", "Auth Provider", "Welcome Email Sent", "Marketing Opt-In"],
+      ...eligible.map((u) => [
+        u.email,
+        u.full_name || "",
+        u.org_name || "",
+        u.auth_provider || "email",
+        u.welcome_email_sent ? "yes" : "no",
+        "yes",
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "graystrike-marketing-contacts.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="gs-dash-shell gs-crm-shell">
@@ -377,7 +462,17 @@ export default function AdminConsoleView() {
 
         {tab === "users" && (
           <div className="gs-dash-panel">
-            <h2>Registered Customers ({users.length})</h2>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <h2>Registered Customers ({users.length})</h2>
+              <button
+                type="button"
+                className="gs-btn gs-btn-primary gs-btn-sm"
+                onClick={exportMarketingCsv}
+                disabled={users.filter((u) => u.marketing_opt_in && !u.unsubscribed).length === 0}
+              >
+                Export Opted-In Emails CSV ({users.filter((u) => u.marketing_opt_in && !u.unsubscribed).length})
+              </button>
+            </div>
             {users.map((u) => (
               <div className="gs-finding-item" key={u.id}>
                 <div className="gs-finding-head">
@@ -385,6 +480,15 @@ export default function AdminConsoleView() {
                     <strong>{u.email}</strong> {u.org_name ? `· ${u.org_name}` : ""}
                   </div>
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <span className="gs-pill" style={{ background: "#f1f5f9", color: "#334155" }}>
+                      {u.auth_provider === "google" ? "Google Sign-In" : "Email"}
+                    </span>
+                    <span className={`gs-pill ${u.welcome_email_sent ? "gs-pill-green" : "gs-pill-amber"}`}>
+                      {u.welcome_email_sent ? "Welcome Sent" : "Welcome Queued"}
+                    </span>
+                    <span className={`gs-pill ${u.marketing_opt_in && !u.unsubscribed ? "gs-pill-green" : u.unsubscribed ? "gs-pill-red" : "gs-pill-amber"}`}>
+                      {u.unsubscribed ? "Unsubscribed" : u.marketing_opt_in ? "Marketing Opt-In" : "No Marketing Consent"}
+                    </span>
                     <span className={`gs-pill ${u.is_active ? "gs-pill-green" : "gs-pill-red"}`}>
                       {u.is_active ? "Active" : "Suspended"}
                     </span>

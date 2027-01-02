@@ -11,6 +11,7 @@ class UserRegister(BaseModel):
     password: str
     full_name: str
     org_name: str
+    marketing_opt_in: bool = False
 
     @field_validator("password")
     @classmethod
@@ -60,6 +61,7 @@ class OtpResendRequest(BaseModel):
 
 class GoogleAuthRequest(BaseModel):
     id_token: str
+    marketing_opt_in: Optional[bool] = None
 
 
 class GoogleConfigResponse(BaseModel):

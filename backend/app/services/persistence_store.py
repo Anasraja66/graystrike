@@ -153,6 +153,24 @@ class LoginOtpRow(Base):
     created_at = Column(Float, index=True, nullable=False)
 
 
+class MarketingContactRow(Base):
+    __tablename__ = "gs_marketing_contacts"
+
+    email = Column(String(255), primary_key=True)
+    full_name = Column(String(255), nullable=True)
+    org_name = Column(String(255), nullable=True)
+    auth_provider = Column(String(32), default="email", nullable=False)
+    marketing_opt_in = Column(Boolean, default=False, nullable=False)
+    unsubscribed = Column(Boolean, default=False, nullable=False)
+    unsubscribe_token = Column(String(64), nullable=False)
+    welcome_email_sent = Column(Boolean, default=False, nullable=False)
+    welcome_email_sent_at = Column(Float, nullable=True)
+    welcome_delivery_status = Column(String(255), nullable=True)
+    login_count = Column(Integer, default=1, nullable=False)
+    first_seen_at = Column(Float, index=True, nullable=False)
+    last_login_at = Column(Float, index=True, nullable=False)
+
+
 class PersistenceStore:
     """Thread-safe persistent store for domains, audit trails, and edge shields."""
 
@@ -830,6 +848,108 @@ class PersistenceStore:
 
     def list_all_monitors_admin(self, limit: int = 100) -> List[Dict[str, Any]]:
         return self.list_monitors(owner_org_id=None, limit=limit)
+
+    # ------------------------------------------------------------------
+    # Welcome Email & Marketing Opt-In Contact Registry
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _contact_to_dict(row: MarketingContactRow) -> Dict[str, Any]:
+        return {
+            "email": row.email,
+            "full_name": row.full_name,
+            "org_name": row.org_name,
+            "auth_provider": row.auth_provider,
+            "marketing_opt_in": bool(row.marketing_opt_in),
+            "unsubscribed": bool(row.unsubscribed),
+            "unsubscribe_token": row.unsubscribe_token,
+            "welcome_email_sent": bool(row.welcome_email_sent),
+            "welcome_email_sent_at": row.welcome_email_sent_at,
+            "welcome_delivery_status": row.welcome_delivery_status,
+            "login_count": int(row.login_count or 1),
+            "first_seen_at": row.first_seen_at,
+            "last_login_at": row.last_login_at,
+        }
+
+    def record_user_login_and_contact(
+        self,
+        email: str,
+        full_name: Optional[str] = None,
+        org_name: Optional[str] = None,
+        auth_provider: str = "email",
+        marketing_opt_in: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        clean_email = (email or "").strip().lower()
+        now = time.time()
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MarketingContactRow, clean_email)
+            if row is None:
+                row = MarketingContactRow(
+                    email=clean_email,
+                    full_name=(full_name or "").strip() or None,
+                    org_name=(org_name or "").strip() or None,
+                    auth_provider=auth_provider,
+                    marketing_opt_in=bool(marketing_opt_in) if marketing_opt_in is not None else False,
+                    unsubscribed=False,
+                    unsubscribe_token=secrets.token_hex(16),
+                    welcome_email_sent=False,
+                    login_count=1,
+                    first_seen_at=now,
+                    last_login_at=now,
+                )
+                db.add(row)
+            else:
+                if full_name and not row.full_name:
+                    row.full_name = full_name.strip()
+                if org_name and not row.org_name:
+                    row.org_name = org_name.strip()
+                if auth_provider:
+                    row.auth_provider = auth_provider
+                if marketing_opt_in is True and not row.unsubscribed:
+                    row.marketing_opt_in = True
+                row.login_count = int(row.login_count or 0) + 1
+                row.last_login_at = now
+            db.commit()
+            db.refresh(row)
+            out = self._contact_to_dict(row)
+            out["should_send_welcome"] = (not row.welcome_email_sent) and (not row.unsubscribed)
+            return out
+
+    def mark_welcome_email_result(self, email: str, sent: bool, status_msg: str = "") -> None:
+        clean_email = (email or "").strip().lower()
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MarketingContactRow, clean_email)
+            if not row:
+                return
+            if sent:
+                row.welcome_email_sent = True
+                row.welcome_email_sent_at = time.time()
+            row.welcome_delivery_status = (status_msg or ("sent" if sent else "queued"))[:250]
+            db.commit()
+
+    def unsubscribe_marketing_contact(self, email: str, token: str) -> bool:
+        clean_email = (email or "").strip().lower()
+        clean_token = (token or "").strip()
+        if not clean_email or not clean_token:
+            return False
+        with self._lock, self.SessionLocal() as db:
+            row = db.get(MarketingContactRow, clean_email)
+            if not row or not secrets.compare_digest(row.unsubscribe_token, clean_token):
+                return False
+            row.unsubscribed = True
+            row.marketing_opt_in = False
+            db.commit()
+            return True
+
+    def list_marketing_contacts_admin(self, limit: int = 250) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(limit, 1000))
+        with self._lock, self.SessionLocal() as db:
+            rows = (
+                db.query(MarketingContactRow)
+                .order_by(desc(MarketingContactRow.last_login_at))
+                .limit(safe_limit)
+                .all()
+            )
+            return [self._contact_to_dict(r) for r in rows]
 
 
 persistence_store = PersistenceStore()

@@ -102,6 +102,7 @@ async def admin_list_users(
             "role": mem.role.value if hasattr(mem.role, "value") else str(mem.role),
         }
 
+    contacts = {c["email"]: c for c in persistence_store.list_marketing_contacts_admin(limit=500)}
     items = [
         {
             "id": str(u.id),
@@ -111,11 +112,29 @@ async def admin_list_users(
             "is_verified": bool(u.is_verified),
             "is_superadmin": bool(u.is_superadmin),
             "created_at": u.created_at.isoformat() if u.created_at else None,
+            "auth_provider": (contacts.get(u.email.lower()) or {}).get("auth_provider", "email"),
+            "marketing_opt_in": bool((contacts.get(u.email.lower()) or {}).get("marketing_opt_in", False)),
+            "unsubscribed": bool((contacts.get(u.email.lower()) or {}).get("unsubscribed", False)),
+            "welcome_email_sent": bool((contacts.get(u.email.lower()) or {}).get("welcome_email_sent", False)),
             **(org_map.get(str(u.id)) or {"org_id": None, "org_name": None, "role": "owner"}),
         }
         for u in users
     ]
     return {"total": len(items), "users": items}
+
+
+@router.get("/marketing-contacts")
+async def admin_list_marketing_contacts(
+    _admin: User = Depends(require_platform_owner),
+) -> Dict[str, Any]:
+    """Returns customer email contacts with consent & welcome email status for Owner CRM export."""
+    contacts = persistence_store.list_marketing_contacts_admin(limit=500)
+    eligible = [c for c in contacts if c.get("marketing_opt_in") and not c.get("unsubscribed")]
+    return {
+        "total": len(contacts),
+        "opted_in_count": len(eligible),
+        "contacts": contacts,
+    }
 
 
 @router.patch("/users/{user_id}/status")

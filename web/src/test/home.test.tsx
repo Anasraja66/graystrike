@@ -83,6 +83,10 @@ describe("GrayStrike Next.js App", () => {
     expect(screen.getByRole("button", { name: /Continue with Google/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create my account/i })).toBeInTheDocument();
     expect(screen.getByText(/Encrypted Auth/i)).toBeInTheDocument();
+    const optInBox = screen.getByRole("checkbox", { name: /Send me security alerts, product updates/i });
+    expect(optInBox).not.toBeChecked();
+    fireEvent.click(optInBox);
+    expect(optInBox).toBeChecked();
 
     fireEvent.change(screen.getByPlaceholderText(/Alex Morgan/i), { target: { value: "Alex" } });
     fireEvent.change(screen.getByPlaceholderText(/Acme Security Ltd/i), { target: { value: "GrayStrike" } });
